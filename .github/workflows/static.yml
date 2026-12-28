@@ -22,8 +22,39 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # 先跑测试：词库校验、skill 单测、脚本语法与模板同步，全部通过才继续部署
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Syntax check
+        run: |
+          node --check assets/app.js
+          for f in assets/words.js assets/scenes.js assets/songs.js assets/stories.js scripts/verify_words.cjs; do
+            node --check "$f"
+          done
+      - name: Word library check
+        run: node scripts/verify_words.cjs
+      - name: Skill tests
+        run: node --test skills/english-textbook-flashcards/tests/*.test.mjs
+      - name: Template sync check
+        run: |
+          for f in index.html assets/app.js assets/style.css; do
+            if ! cmp -s "$f" "skills/english-textbook-flashcards/templates/site/$f"; then
+              echo "::error file=$f::模板不同步，请把 $f 同步到 skills/english-textbook-flashcards/templates/site/$f"
+              exit 1
+            fi
+          done
+          echo "模板已同步"
+
   # Single deploy job since we're just deploying
   deploy:
+    needs: test
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

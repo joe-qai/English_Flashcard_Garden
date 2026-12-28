@@ -81,6 +81,23 @@ python -m http.server 8080
 > 想用 `/docs` 目录托管，把 `index.html`、`favicon.svg`、`assets/` 移进 `docs/`，Folder 改选 `/docs` 即可。
 > 所有资源都是相对路径，放在仓库子路径下也能正常加载。
 
+### 推送后的自动检查（CI）
+
+`.github/workflows/static.yml` 在 push 到 `main` 时先跑 `test` job，全部通过才会进入 `deploy` 发布 Pages：
+
+| 检查 | 命令 |
+|---|---|
+| JS 语法 | `node --check assets/*.js scripts/verify_words.cjs` |
+| 词库自检 | `node scripts/verify_words.cjs`（缺字段 / 重复英文词 / 重复释义 / 重复故事 id / 空分类会 `exit 1`） |
+| skill 单测 | `node --test skills/english-textbook-flashcards/tests/*.test.mjs` |
+| 模板同步 | `index.html`、`assets/app.js`、`assets/style.css` 必须与 `skills/english-textbook-flashcards/templates/site/` 下同名文件一致 |
+
+本地等价一行：
+
+```bash
+node scripts/verify_words.cjs && node --test skills/english-textbook-flashcards/tests/*.test.mjs
+```
+
 ## 维护单词
 
 `assets/words.js` 是生成产物，**不要手改**。词库以教材词表为底稿，由几份输入合成：

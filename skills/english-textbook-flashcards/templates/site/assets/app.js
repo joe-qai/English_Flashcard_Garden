@@ -5,7 +5,8 @@
  * - 音标默认隐藏，点击卡片显示音标并朗读；未读词高亮
  * - 场景对话 & 英文歌谣播放器（Web Audio 旋律 + 文字跟读）
  * - 故事会：逐句朗读，支持单句/连续播放
- * - 互动游戏：听音选词 + 看中文选英文
+ * - 互动游戏：听音选词 + 看中文选英文，支持错词加权与「错词本」
+ * - 间隔重复（Leitner 1/2/4/7/15 天）：卡片标「认识 / 不认识」，今日复习入口
  * - 深浅色主题，记忆在 localStorage
  */
 (function () {
@@ -22,6 +23,15 @@
 
   var KEY_THEME = 'flashcard:theme';
   var KEY_GAME_SCORE = 'flashcard:gameScore';
+  var KEY_SEEN = 'flashcard:seen';
+  var KEY_SRS = 'flashcard:srs';
+  var KEY_WRONG = 'flashcard:wrong';
+  var KEY_DAILY = 'flashcard:daily';
+  var KEY_GOAL = 'flashcard:goal';
+  // Leitner 5 盒：认识后依次间隔 1 / 2 / 4 / 7 / 15 天，不认识则当天再复习
+  var SRS_INTERVALS = [1, 2, 4, 7, 15];
+  var DEFAULT_GOAL = 10;
+  var DAILY_KEEP_DAYS = 60;
 
   var rootEl = document.documentElement;
   var synth = window.speechSynthesis;
@@ -48,6 +58,112 @@
   }
   function writeStore(key, value) {
     try { window.localStorage.setItem(key, value); } catch (e) {}
+  }
+  function loadJsonStore(key) {
+    try {
+      var obj = JSON.parse(readStore(key) || '{}');
+      return obj && typeof obj === 'object' ? obj : {};
+    } catch (e) { return {}; }
+  }
+  // 按本地自然日计天数，避免跨时区或 UTC 零点导致的复习日错位
+  function todayIndex() {
+    var d = new Date();
+    return Math.floor((Date.now() - d.getTimezoneOffset() * 60000) / 86400000);
+  }
+  var srs = loadJsonStore(KEY_SRS);
+  var wrongWords = loadJsonStore(KEY_WRONG);
+  // 每日学习记录：{ 'YYYY-MM-DD': ['apple', ...] }，只留近 60 天
+  var daily = loadJsonStore(KEY_DAILY);
+  var goal = parseInt(readStore(KEY_GOAL) || '', 10) || DEFAULT_GOAL;
+
+  function pad2(n) { return n < 10 ? '0' + n : String(n); }
+  // todayIndex 是本地自然日序号，用 UTC 读回日期得到 YYYY-MM-DD
+  function dayKey(idx) {
+    var d = new Date(idx * 86400000);
+    return d.getUTCFullYear() + '-' + pad2(d.getUTCMonth() + 1) + '-' + pad2(d.getUTCDate());
+  }
+  function dailyList(idx) {
+    var list = daily[dayKey(idx)];
+    return Array.isArray(list) ? list : [];
+  }
+  function recordStudy(en) {
+    var idx = todayIndex();
+    var key = dayKey(idx);
+    var list = Array.isArray(daily[key]) ? daily[key] : [];
+    if (list.indexOf(en) === -1) list.push(en);
+    daily[key] = list;
+    var cutoff = dayKey(idx - DAILY_KEEP_DAYS);
+    Object.keys(daily).forEach(function (k) { if (k < cutoff) delete daily[k]; });
+    writeStore(KEY_DAILY, JSON.stringify(daily));
+  }
+  // 今天还没学则从昨天往回数，保证“昨晚学的、今天早上还连着”
+  function currentStreak() {
+    var idx = todayIndex();
+    if (!dailyList(idx).length) idx -= 1;
+    var n = 0;
+    while (idx > 0 && dailyList(idx).length) { n++; idx--; }
+    return n;
+  }
+  function bestStreak() {
+    var idxs = Object.keys(daily)
+      .filter(function (k) { return Array.isArray(daily[k]) && daily[k].length && !isNaN(Date.parse(k + 'T00:00:00Z')); })
+      .map(function (k) { return Math.round(Date.parse(k + 'T00:00:00Z') / 86400000); })
+      .sort(function (a, b) { return a - b; });
+    var best = 0, run = 0, prev = -999;
+    idxs.forEach(function (i) {
+      run = i === prev + 1 ? run + 1 : 1;
+      if (run > best) best = run;
+      prev = i;
+    });
+    return best;
+  }
+
+  function isDue(en) {
+    var rec = srs[en];
+    return !!rec && typeof rec.due === 'number' && rec.due <= todayIndex();
+  }
+  function wrongCount() { return Object.keys(wrongWords).length; }
+
+  // 卡片与游戏共用一套掌握度记录：认识 → 升级盒并推迟复习；不认识 → 回第 1 盒并进错词本
+  // 错词连续答对 2 次自动移出错词本
+  function rateWord(en, known) {
+    var day = todayIndex();
+    var rec = srs[en] || { box: 0, right: 0, wrong: 0 };
+    if (known) {
+      rec.box = Math.min(SRS_INTERVALS.length, (Number(rec.box) || 0) + 1);
+      rec.right = (Number(rec.right) || 0) + 1;
+      rec.due = day + SRS_INTERVALS[rec.box - 1];
+      var w = wrongWords[en];
+      if (w) {
+        w.streak = (Number(w.streak) || 0) + 1;
+        w.last = day;
+        if (w.streak >= 2) delete wrongWords[en];
+      }
+    } else {
+      rec.box = 1;
+      rec.wrong = (Number(rec.wrong) || 0) + 1;
+      rec.due = day;
+      var w2 = wrongWords[en] || { count: 0, streak: 0 };
+      w2.count = (Number(w2.count) || 0) + 1;
+      w2.streak = 0;
+      w2.last = day;
+      wrongWords[en] = w2;
+    }
+    rec.last = day;
+    srs[en] = rec;
+    recordStudy(en);
+    writeStore(KEY_SRS, JSON.stringify(srs));
+    writeStore(KEY_WRONG, JSON.stringify(wrongWords));
+    updateWrongUi();
+    updateReviewUi();
+    updateProgressUi();
+    return rec;
+  }
+  function srsLabel(rec) {
+    if (!rec) return '';
+    var left = (Number(rec.due) || 0) - todayIndex();
+    if (left <= 0) return '↻ 今天再复习一次';
+    return '✓ ' + left + ' 天后复习';
   }
 
   /* ============ 浏览器兼容 / 语音可用性 ============ */
@@ -810,14 +926,12 @@
   /* ============ TABS ============ */
   var tabs = document.querySelectorAll('.tab');
   var panels = document.querySelectorAll('.tab-panel');
+  function switchTab(name) {
+    tabs.forEach(function (t) { t.classList.toggle('active', t.dataset.tab === name); });
+    panels.forEach(function (p) { p.classList.toggle('active', p.id === 'tab-' + name); });
+  }
   tabs.forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      tabs.forEach(function (t) { t.classList.remove('active'); });
-      panels.forEach(function (p) { p.classList.remove('active'); });
-      btn.classList.add('active');
-      var target = document.getElementById('tab-' + btn.dataset.tab);
-      if (target) target.classList.add('active');
-    });
+    btn.addEventListener('click', function () { switchTab(btn.dataset.tab); });
   });
 
   /* ============ WORDS TAB ============ */
@@ -826,11 +940,169 @@
   var emptyTextEl = document.getElementById('word-empty-text');
 
   // 单词只按教材年级（1–6 / 拓展）筛选，不再保留场景分组与主题分类
-  var state = { grade: readStore('flashcard:grade') || 'all' };
+  var state = { grade: readStore('flashcard:grade') || 'all', review: false };
 
-  var KEY_SEEN = 'flashcard:seen';
-  var seenWords = {};
-  try { seenWords = JSON.parse(readStore(KEY_SEEN) || '{}') || {}; } catch (e) { seenWords = {}; }
+  var seenWords = loadJsonStore(KEY_SEEN);
+  var reviewToggle = document.getElementById('review-toggle');
+  var reviewCountEl = document.getElementById('review-count');
+  var reviewHintEl = document.getElementById('review-hint');
+
+  /* ---- 学习进度面板 ---- */
+  var GRADE_LABELS = { all: '全部单词', '1': '一年级', '2': '二年级', '3': '三年级', '4': '四年级', '5': '五年级', '6': '六年级', ext: '拓展词' };
+  var STAGES = [
+    { icon: '🌱', name: '小种子', min: 0 },
+    { icon: '🌿', name: '发芽', min: 5 },
+    { icon: '🪴', name: '长叶', min: 20 },
+    { icon: '🌳', name: '成树', min: 50 },
+    { icon: '🌸', name: '开花', min: 120 }
+  ];
+  var GOAL_OPTIONS = [5, 10, 20, 30];
+
+  var progressScopeEl = document.getElementById('progress-scope');
+  var progressStageEl = document.getElementById('progress-stage');
+  var progressHintEl = document.getElementById('progress-hint');
+  var pbarMasteredEl = document.getElementById('pbar-mastered');
+  var pbarLearningEl = document.getElementById('pbar-learning');
+  var pstatMasteredEl = document.getElementById('pstat-mastered');
+  var pstatLearningEl = document.getElementById('pstat-learning');
+  var pstatNewEl = document.getElementById('pstat-new');
+  var pstatWrongEl = document.getElementById('pstat-wrong');
+  var todayDoneEl = document.getElementById('today-done');
+  var todayGoalEl = document.getElementById('today-goal');
+  var todayBarEl = document.getElementById('today-bar');
+  var goalChipsEl = document.getElementById('goal-chips');
+  var streakDaysEl = document.getElementById('streak-days');
+  var streakBestEl = document.getElementById('streak-best');
+  var weekStripEl = document.getElementById('week-strip');
+  var wrongPracticeBtn = document.getElementById('wrong-practice');
+  var WEEKDAY_LABELS = ['日', '一', '二', '三', '四', '五', '六'];
+
+  function masteredTotal() {
+    var n = 0;
+    CATEGORIES.forEach(function (cat) {
+      cat.words.forEach(function (w) {
+        var rec = srs[w.en];
+        if (rec && (Number(rec.box) || 0) >= SRS_INTERVALS.length) n++;
+      });
+    });
+    return n;
+  }
+
+  function renderWeekStrip() {
+    if (!weekStripEl) return;
+    var today = todayIndex();
+    var counts = [];
+    for (var i = 6; i >= 0; i--) counts.push(dailyList(today - i).length);
+    var max = Math.max.apply(null, counts.concat([1]));
+    weekStripEl.textContent = '';
+    counts.forEach(function (n, i) {
+      var idx = today - 6 + i;
+      var col = document.createElement('span');
+      col.className = 'week-col' + (i === 6 ? ' is-today' : '');
+      col.title = dayKey(idx).slice(5) + ' · ' + n + ' 词';
+      var bar = document.createElement('span');
+      bar.className = 'week-bar' + (n ? '' : ' is-empty');
+      bar.style.height = (n ? Math.max(6, Math.round(n / max * 26)) : 3) + 'px';
+      var day = document.createElement('span');
+      day.className = 'week-day';
+      day.textContent = WEEKDAY_LABELS[new Date(idx * 86400000).getUTCDay()];
+      col.appendChild(bar);
+      col.appendChild(day);
+      weekStripEl.appendChild(col);
+    });
+  }
+
+  function updateProgressUi() {
+    if (!progressScopeEl) return;
+    var items = collectWords();
+    var mastered = 0, learning = 0, fresh = 0;
+    items.forEach(function (it) {
+      var rec = srs[it.word.en];
+      if (!rec) fresh++;
+      else if ((Number(rec.box) || 0) >= SRS_INTERVALS.length) mastered++;
+      else learning++;
+    });
+    var total = items.length || 1;
+    progressScopeEl.textContent = GRADE_LABELS[state.grade] || '全部单词';
+    if (pbarMasteredEl) pbarMasteredEl.style.width = (mastered / total * 100) + '%';
+    if (pbarLearningEl) pbarLearningEl.style.width = (learning / total * 100) + '%';
+    if (pstatMasteredEl) pstatMasteredEl.textContent = String(mastered);
+    if (pstatLearningEl) pstatLearningEl.textContent = String(learning);
+    if (pstatNewEl) pstatNewEl.textContent = String(fresh);
+    if (pstatWrongEl) pstatWrongEl.textContent = String(wrongCount());
+
+    var done = dailyList(todayIndex()).length;
+    if (todayDoneEl) todayDoneEl.textContent = String(done);
+    if (todayGoalEl) todayGoalEl.textContent = String(goal);
+    if (todayBarEl) todayBarEl.style.width = Math.min(100, done / goal * 100) + '%';
+    if (goalChipsEl) {
+      goalChipsEl.querySelectorAll('.goal-chip').forEach(function (b) {
+        b.classList.toggle('is-active', Number(b.dataset.goal) === goal);
+      });
+    }
+    if (streakDaysEl) streakDaysEl.textContent = String(currentStreak());
+    if (streakBestEl) streakBestEl.textContent = '最长 ' + bestStreak() + ' 天';
+
+    var totalMastered = masteredTotal();
+    var stageIdx = 0;
+    for (var i = 0; i < STAGES.length; i++) {
+      if (totalMastered >= STAGES[i].min) stageIdx = i;
+    }
+    var stage = STAGES[stageIdx];
+    var next = STAGES[stageIdx + 1];
+    if (progressStageEl) progressStageEl.textContent = stage.icon + ' ' + stage.name;
+    if (progressHintEl) {
+      if (!Object.keys(srs).length) progressHintEl.textContent = '点开卡片标「认识 / 不认识」，这里就会长出来啦';
+      else if (next) progressHintEl.textContent = '再掌握 ' + (next.min - totalMastered) + ' 词 → ' + next.icon + ' ' + next.name;
+      else progressHintEl.textContent = '已经到最高阶段啦 🎉';
+    }
+    if (wrongPracticeBtn) wrongPracticeBtn.disabled = wrongCount() < 4;
+    renderWeekStrip();
+  }
+
+  if (goalChipsEl) {
+    goalChipsEl.addEventListener('click', function (ev) {
+      var btn = ev.target && ev.target.closest ? ev.target.closest('.goal-chip') : null;
+      if (!btn) return;
+      goal = parseInt(btn.dataset.goal, 10) || DEFAULT_GOAL;
+      writeStore(KEY_GOAL, String(goal));
+      updateProgressUi();
+    });
+  }
+  if (wrongPracticeBtn) {
+    wrongPracticeBtn.addEventListener('click', function () {
+      if (wrongCount() < 4) return;
+      switchTab('games');
+      if (gameCatSelect) {
+        gameCatSelect.value = 'wrong';
+        gameCatSelect.dispatchEvent(new Event('change'));
+      }
+      startGame();
+    });
+  }
+
+  function updateReviewUi() {
+    var n = collectWords().filter(function (it) { return isDue(it.word.en); }).length;
+    if (reviewCountEl) reviewCountEl.textContent = String(n);
+    if (reviewToggle) {
+      reviewToggle.classList.toggle('is-active', state.review);
+      reviewToggle.setAttribute('aria-pressed', state.review ? 'true' : 'false');
+    }
+    if (reviewHintEl) {
+      reviewHintEl.textContent = state.review
+        ? '正在复习到期的单词 · 再点「今日复习」返回全部'
+        : '点开卡片标「认识 / 不认识」，按 1 / 2 / 4 / 7 / 15 天自动复习';
+    }
+  }
+  function updateWrongUi() {
+    var sel = document.getElementById('game-cat');
+    var opt = sel && sel.querySelector('option[value="wrong"]');
+    if (opt) opt.textContent = '📕 错词本（' + wrongCount() + '）';
+    var sc = document.getElementById('score-wrong-count');
+    if (sc) sc.textContent = String(wrongCount());
+    var sp = document.getElementById('score-wrong');
+    if (sp) sp.hidden = wrongCount() === 0;
+  }
 
   function wordPassesGrade(w) {
     if (state.grade === 'all') return true;
@@ -886,9 +1158,11 @@
   }
 
   function createCard(word, cat, index) {
-    var card = document.createElement('button');
-    card.type = 'button';
+    // 用 div + role=button，卡片内部才能合法嵌套「认识 / 不认识」小按钮
+    var card = document.createElement('div');
     card.className = 'card';
+    card.setAttribute('role', 'button');
+    card.setAttribute('tabindex', '0');
     card.style.setProperty('--cat', cat.color);
     card.style.animationDelay = Math.min(index, 11) * 22 + 'ms';
     var seen = !!seenWords[word.en];
@@ -908,7 +1182,7 @@
       // 没有对应 emoji 的实物，用本地手绘 SVG，保证图物一致
       var pic = document.createElement('img');
       pic.className = 'card-img';
-      pic.src = word.icon + (word.icon.indexOf('?') === -1 ? '?v=textbook4' : '&v=textbook4');
+      pic.src = word.icon + (word.icon.indexOf('?') === -1 ? '?v=srs2' : '&v=srs2');
       pic.alt = '';
       pic.width = 56;
       pic.height = 56;
@@ -954,9 +1228,46 @@
     body.appendChild(ipa);
     body.appendChild(zh);
     body.appendChild(meta);
+    var srsNote = document.createElement('span');
+    srsNote.className = 'card-srs';
+    if (srs[word.en]) {
+      srsNote.textContent = srsLabel(srs[word.en]);
+      srsNote.classList.add('is-visible');
+    }
+    body.appendChild(srsNote);
+
+    var rating = document.createElement('span');
+    rating.className = 'card-rating';
+    var knownBtn = document.createElement('button');
+    knownBtn.type = 'button'; knownBtn.className = 'rate-btn is-known';
+    knownBtn.textContent = '✓ 认识';
+    knownBtn.title = '记住了，延长下次复习间隔';
+    var againBtn = document.createElement('button');
+    againBtn.type = 'button'; againBtn.className = 'rate-btn is-again';
+    againBtn.textContent = '✗ 不认识';
+    againBtn.title = '没记住，加入错词本并今天再复习';
+    [knownBtn, againBtn].forEach(function (b) {
+      b.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        var known = b === knownBtn;
+        var rec = rateWord(word.en, known);
+        if (state.review) {
+          renderWords();
+        } else {
+          srsNote.textContent = srsLabel(rec);
+          srsNote.classList.add('is-visible');
+          card.classList.toggle('is-known', known);
+          card.classList.toggle('is-again', !known);
+        }
+      });
+    });
+    rating.appendChild(knownBtn);
+    rating.appendChild(againBtn);
     card.appendChild(figure);
     card.appendChild(body);
-    card.addEventListener('click', function () {
+    card.appendChild(rating);
+
+    var reveal = function () {
       if (!card.classList.contains('is-revealed')) {
         card.classList.add('is-revealed');
         card.classList.remove('is-new');
@@ -964,17 +1275,28 @@
         try { writeStore(KEY_SEEN, JSON.stringify(seenWords)); } catch (e) {}
       }
       speak(word.en, card);
+    };
+    card.addEventListener('click', reveal);
+    card.addEventListener('keydown', function (ev) {
+      if (ev.target !== card) return;
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        reveal();
+      }
     });
     return card;
   }
 
   function renderWords() {
     var items = collectWords();
+    if (state.review) items = items.filter(function (it) { return isDue(it.word.en); });
     gridEl.textContent = '';
     if (!items.length) {
       gridEl.hidden = true;
       emptyEl.hidden = false;
-      emptyTextEl.textContent = state.grade === 'ext' ? '暂无拓展词' : '该年级暂无单词';
+      emptyTextEl.textContent = state.review
+        ? '今天没有到期的复习词，点开新卡片标「认识 / 不认识」就能安排复习啦'
+        : (state.grade === 'ext' ? '暂无拓展词' : '该年级暂无单词');
     } else {
       gridEl.hidden = false;
       emptyEl.hidden = true;
@@ -983,7 +1305,14 @@
       gridEl.appendChild(frag);
     }
     updateCounts(items.length);
+    updateReviewUi();
+    updateProgressUi();
   }
+
+  if (reviewToggle) reviewToggle.addEventListener('click', function () {
+    state.review = !state.review;
+    renderWords();
+  });
 
   var gradePills = document.querySelectorAll('.grade-pill[data-grade]');
   function syncGradePills() {
@@ -1793,13 +2122,15 @@
   var gameTotalEl2 = document.getElementById('game-total');
   var gameStreakEl = document.getElementById('game-streak');
   var tabGamesScore = document.getElementById('tab-games-score');
+  var gameReplay = document.getElementById('game-replay');
+  var gameSpellBox = document.getElementById('game-spell');
+  var gameSpellInput = document.getElementById('game-spell-input');
+  var gameSpellSubmit = document.getElementById('game-spell-submit');
+  var gameSpellHint = document.getElementById('game-spell-hint');
 
   var game = { mode: 'en-zh', cat: 'all', queue: [], index: 0, correct: 0, total: 0, streak: 0, maxStreak: 0, active: false };
 
   if (gameCatSelect) {
-    var optAll = document.createElement('option');
-    optAll.value = 'all'; optAll.textContent = '全部分类';
-    gameCatSelect.appendChild(optAll);
     CATEGORIES.forEach(function (cat) {
       var opt = document.createElement('option');
       opt.value = cat.id; opt.textContent = cat.icon + ' ' + cat.zh;
@@ -1808,15 +2139,45 @@
   }
 
   function getGamePool() {
-    var cats = game.cat === 'all' ? CATEGORIES : CATEGORIES.filter(function (c) { return c.id === game.cat; });
+    var cats = game.cat === 'wrong' || game.cat === 'all'
+      ? CATEGORIES
+      : CATEGORIES.filter(function (c) { return c.id === game.cat; });
     var pool = [];
     cats.forEach(function (cat) {
       cat.words.forEach(function (w) {
         if (!wordPassesGrade(w)) return;
+        if (game.cat === 'wrong' && !wrongWords[w.en]) return;
         pool.push(Object.assign({}, w, { cat: cat.zh, catId: cat.id, catColor: cat.color }));
       });
     });
     return pool;
+  }
+
+  // 错词 50% + 到期复习 30% + 其余随机 20%，桶不足自动从剩余词补齐
+  function pickWeightedQueue(pool, size) {
+    var day = todayIndex();
+    var buckets = { wrong: [], due: [], rest: [] };
+    pool.forEach(function (w) {
+      var rec = srs[w.en];
+      if (wrongWords[w.en]) buckets.wrong.push(w);
+      else if (rec && rec.due <= day) buckets.due.push(w);
+      else buckets.rest.push(w);
+    });
+    buckets.wrong = shuffle(buckets.wrong);
+    buckets.due = shuffle(buckets.due);
+    buckets.rest = shuffle(buckets.rest);
+    var wantWrong = Math.min(buckets.wrong.length, Math.round(size * 0.5));
+    var wantDue = Math.min(buckets.due.length, Math.round(size * 0.3));
+    var queue = buckets.wrong.slice(0, wantWrong)
+      .concat(buckets.due.slice(0, wantDue))
+      .concat(buckets.rest.slice(0, Math.max(0, size - wantWrong - wantDue)));
+    if (queue.length < size) {
+      var picked = {};
+      queue.forEach(function (w) { picked[w.en] = 1; });
+      var leftover = shuffle(pool.filter(function (w) { return !picked[w.en]; }));
+      queue = queue.concat(leftover.slice(0, size - queue.length));
+    }
+    return shuffle(queue);
   }
 
   function shuffle(arr) {
@@ -1828,13 +2189,45 @@
     return a;
   }
 
+  // 拼写题型只取短词：纯字母/撇号/连字符/空格，且不超过 12 个字符（避免长短语、带括号或感叹号的句子）
+  function spellable(w) {
+    return /^[A-Za-z][A-Za-z' -]*$/.test(w.en) && w.en.length <= 12;
+  }
+  // 拼写比对：不分大小写、统一弯引号、合并多余空格
+  function normalizeSpell(s) {
+    return String(s == null ? '' : s).toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, ' ').trim();
+  }
+
+  function speakGameWord(text) {
+    if (!canSpeak()) return;
+    var u = new window.SpeechSynthesisUtterance(text);
+    u.lang = 'en-GB'; applyVoice(u); u.rate = 0.8;
+    var heard = false;
+    var gameWatch = window.setTimeout(function () {
+      if (!heard && canSpeak()) markSpeechBroken(null);
+    }, speechStartTimeout());
+    var done = function () { heard = true; window.clearTimeout(gameWatch); };
+    u.onstart = done;
+    u.onend = done;
+    u.onerror = done;
+    try { synth.speak(u); } catch (e) { window.clearTimeout(gameWatch); markSpeechBroken(null); }
+  }
+
   function startGame() {
     // 收起点按「开始游戏」留下的焦点，避免按钮/选项出现像「已选中」的高亮
     if (document.activeElement && typeof document.activeElement.blur === 'function') document.activeElement.blur();
-    var pool = getGamePool();
-    if (pool.length < 4) { alert('该分类单词不足，请选择其他分类'); return; }
     game.mode = gameModeSelect ? gameModeSelect.value : 'en-zh';
-    game.queue = shuffle(pool).slice(0, 20);
+    var pool = getGamePool();
+    if (game.mode === 'spell') pool = pool.filter(spellable);
+    if (pool.length < 4) {
+      alert(game.mode === 'spell'
+        ? '这个范围的短单词不足 4 个，换一个分类或改选其他题型吧'
+        : game.cat === 'wrong'
+          ? '错词本里还不到 4 个词，先在单词卡标「不认识」或答错几题积累一下吧'
+          : '该分类单词不足，请选择其他分类');
+      return;
+    }
+    game.queue = game.cat === 'wrong' ? shuffle(pool).slice(0, 20) : pickWeightedQueue(pool, 20);
     game.index = 0; game.correct = 0; game.total = 0;
     game.streak = 0; game.maxStreak = 0; game.active = true;
     if (gameScoreboard) gameScoreboard.hidden = true;
@@ -1846,57 +2239,93 @@
   function showQuestion() {
     if (!game.active || game.index >= game.queue.length) { endGame(); return; }
     var q = game.queue[game.index];
+    var mode = game.mode;
+    var speechOk = canSpeak();
     if (gameFeedback) gameFeedback.hidden = true;
     if (gameOptions) gameOptions.textContent = '';
-    if (gameWord) gameWord.textContent = game.mode === 'en-zh' ? q.en : q.zh;
-    if (gameContext) {
-      gameContext.textContent = game.mode === 'en-zh'
-        ? '听发音，选出正确的中文意思'
-        : '看中文，选出正确的英文单词';
-    }
-    if (gameWord) gameWord.lang = game.mode === 'en-zh' ? 'en' : 'zh';
+    if (gameReplay) gameReplay.hidden = mode !== 'listen';
+    if (gameSpellBox) gameSpellBox.hidden = mode !== 'spell';
+    if (gameSpellHint) gameSpellHint.hidden = mode !== 'spell';
+    if (gameSpellInput) { gameSpellInput.value = ''; gameSpellInput.disabled = false; }
+    if (gameSpellSubmit) gameSpellSubmit.disabled = false;
 
-    var fullPool = getGamePool();
-    var labelKey = game.mode === 'en-zh' ? 'zh' : 'en';
-    // 优先用同分类词做干扰项，更像教材里的同类词练习
-    var sameCat = fullPool.filter(function (w) { return w.catId === q.catId; });
-    var candidates = shuffle(sameCat).concat(shuffle(fullPool));
-    var used = {};
-    used[game.mode === 'en-zh' ? q.zh : q.en] = 1;
-    var opts = [];
-    for (var i = 0; i < candidates.length && opts.length < 3; i++) {
-      var val = candidates[i][labelKey];
-      if (!val || used[val]) continue;
-      used[val] = 1;
-      opts.push(val);
-    }
-    opts.push(game.mode === 'en-zh' ? q.zh : q.en);
-    opts = shuffle(opts);
-
-    opts.forEach(function (opt) {
-      var btn = document.createElement('button');
-      btn.type = 'button'; btn.className = 'game-opt';
-      btn.textContent = opt;
-      btn.addEventListener('click', function () { checkAnswer(opt); });
-      if (gameOptions) gameOptions.appendChild(btn);
-    });
-
-    if (game.mode === 'en-zh') {
-      if (!canSpeak()) {
-        showCompatTip('failed');
+    if (mode === 'en-zh') {
+      if (gameWord) { gameWord.textContent = q.en; gameWord.lang = 'en'; }
+      if (gameContext) gameContext.textContent = '听发音，选出正确的中文意思';
+    } else if (mode === 'zh-en') {
+      if (gameWord) { gameWord.textContent = q.zh; gameWord.lang = 'zh'; }
+      if (gameContext) gameContext.textContent = '看中文，选出正确的英文单词';
+    } else if (mode === 'listen') {
+      if (speechOk) {
+        if (gameWord) { gameWord.textContent = '🔊'; gameWord.lang = 'en'; }
+        if (gameContext) gameContext.textContent = '听发音，选出正确的英文单词';
       } else {
-        var u = new window.SpeechSynthesisUtterance(q.en);
-        u.lang = 'en-GB'; applyVoice(u); u.rate = 0.8;
-        var heard = false;
-        var gameWatch = window.setTimeout(function () {
-          if (!heard && canSpeak()) markSpeechBroken(null);
-        }, speechStartTimeout());
-        var done = function () { heard = true; window.clearTimeout(gameWatch); };
-        u.onstart = done;
-        u.onend = done;
-        u.onerror = done;
-        try { synth.speak(u); } catch (e) { window.clearTimeout(gameWatch); markSpeechBroken(null); }
+        // 浏览器不能朗读时降级为「看中文选英文」，不至于整题无法作答
+        showCompatTip('failed');
+        if (gameWord) { gameWord.textContent = q.zh; gameWord.lang = 'zh'; }
+        if (gameContext) gameContext.textContent = '当前浏览器无法朗读，已改为看中文选英文';
       }
+    } else if (mode === 'spell') {
+      if (gameWord) { gameWord.textContent = q.zh; gameWord.lang = 'zh'; }
+      if (gameContext) gameContext.textContent = '看中文，拼出英文单词';
+      if (gameSpellHint) {
+        var letters = q.en.replace(/[^A-Za-z]/g, '').length;
+        gameSpellHint.textContent = '共 ' + letters + ' 个字母 ';
+        var tipBtn = document.createElement('button');
+        tipBtn.type = 'button';
+        tipBtn.className = 'spell-tip-btn';
+        tipBtn.textContent = '💡 提示首字母';
+        tipBtn.addEventListener('click', function () {
+          gameSpellHint.textContent = '共 ' + letters + ' 个字母 · 首字母 ' + q.en.charAt(0) + ' · 末字母 ' + q.en.charAt(q.en.length - 1);
+          if (gameSpellInput && !gameSpellInput.disabled) {
+            try { gameSpellInput.focus({ preventScroll: true }); } catch (e) { gameSpellInput.focus(); }
+          }
+        });
+        gameSpellHint.appendChild(tipBtn);
+      }
+    }
+
+    if (mode !== 'spell') {
+      var fullPool = getGamePool();
+      var labelKey = mode === 'en-zh' ? 'zh' : 'en';
+      // 优先用同分类词做干扰项，更像教材里的同类词练习
+      var sameCat = fullPool.filter(function (w) { return w.catId === q.catId; });
+      var candidates = shuffle(sameCat).concat(shuffle(fullPool));
+      // 听音选词：优先选长度接近的词，考拼写辨识而不是一眼排除长词
+      if (mode === 'listen') {
+        var qLen = q.en.length;
+        candidates.sort(function (a, b) {
+          return Math.abs(a.en.length - qLen) - Math.abs(b.en.length - qLen);
+        });
+      }
+      var used = {};
+      used[labelKey === 'zh' ? q.zh : q.en] = 1;
+      var opts = [];
+      for (var i = 0; i < candidates.length && opts.length < 3; i++) {
+        var val = candidates[i][labelKey];
+        if (!val || used[val]) continue;
+        used[val] = 1;
+        opts.push(val);
+      }
+      opts.push(labelKey === 'zh' ? q.zh : q.en);
+      opts = shuffle(opts);
+
+      opts.forEach(function (opt) {
+        var btn = document.createElement('button');
+        btn.type = 'button'; btn.className = 'game-opt';
+        btn.textContent = opt;
+        btn.addEventListener('click', function () { checkAnswer(opt); });
+        if (gameOptions) gameOptions.appendChild(btn);
+      });
+    }
+
+    if (mode === 'en-zh') {
+      if (!speechOk) showCompatTip('failed');
+      else speakGameWord(q.en);
+    } else if (mode === 'listen' && speechOk) {
+      speakGameWord(q.en);
+    } else if (mode === 'spell' && gameSpellInput) {
+      try { gameSpellInput.focus({ preventScroll: true }); } catch (e) { gameSpellInput.focus(); }
     }
   }
 
@@ -1905,25 +2334,36 @@
     var q = game.queue[game.index];
     var correct = game.mode === 'en-zh' ? q.zh : q.en;
     game.total++;
-    var isCorrect = selected === correct;
+    var isCorrect = game.mode === 'spell'
+      ? normalizeSpell(selected) === normalizeSpell(correct)
+      : selected === correct;
     if (isCorrect) {
       game.correct++; game.streak++;
       if (game.streak > game.maxStreak) game.maxStreak = game.streak;
     } else { game.streak = 0; }
+    // 答题结果同步进间隔重复与错词本
+    rateWord(q.en, isCorrect);
     // Highlight buttons
     var allBtns = gameOptions ? gameOptions.querySelectorAll('.game-opt') : [];
     allBtns.forEach(function (b) {
       if (b.textContent === correct) b.classList.add('correct');
       else if (b.textContent === selected && !isCorrect) b.classList.add('wrong');
     });
+    // 拼写题提交后锁住输入框，避免连点重复判题
+    if (gameSpellInput) gameSpellInput.disabled = true;
+    if (gameSpellSubmit) gameSpellSubmit.disabled = true;
     // 点过的选项立即失焦，下一题不会残留焦点环/悬停高亮
     if (document.activeElement && typeof document.activeElement.blur === 'function') document.activeElement.blur();
     updateGameStats();
     if (gameFeedback) {
       gameFeedback.hidden = false;
-      gameFeedback.textContent = isCorrect ? '✓ 正确！' : '✗ 正确答案：' + correct;
+      gameFeedback.textContent = isCorrect
+        ? '✓ 正确！'
+        : '✗ 正确答案：' + correct + (game.mode === 'spell' && selected ? '（你写的是 ' + selected + '）' : '');
       gameFeedback.className = 'game-feedback ' + (isCorrect ? 'feedback-correct' : 'feedback-wrong');
     }
+    // 拼写答对后把单词读一遍，加深音形对应
+    if (game.mode === 'spell' && isCorrect) speakGameWord(q.en);
     setTimeout(function () {
       game.index++;
       showQuestion();
@@ -1950,27 +2390,44 @@
     }
     var prev = parseInt(readStore(KEY_GAME_SCORE) || '0', 10);
     if (game.total > 0) writeStore(KEY_GAME_SCORE, String(Math.max(prev, game.correct)));
+    updateWrongUi();
   }
 
+  if (gameCatSelect) gameCatSelect.addEventListener('change', function () {
+    game.cat = gameCatSelect.value;
+  });
+  if (gameReplay) {
+    gameReplay.addEventListener('click', function () {
+      if (!game.active || game.mode !== 'listen') return;
+      var q = game.queue[game.index];
+      if (q) speakGameWord(q.en);
+    });
+  }
+  function submitSpell() {
+    if (!game.active || game.mode !== 'spell') return;
+    var val = gameSpellInput ? gameSpellInput.value : '';
+    if (!normalizeSpell(val)) return; // 空输入不判题
+    checkAnswer(val);
+  }
+  if (gameSpellSubmit) gameSpellSubmit.addEventListener('click', submitSpell);
+  if (gameSpellInput) {
+    gameSpellInput.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); submitSpell(); }
+    });
+  }
   if (gameStartBtn) gameStartBtn.addEventListener('click', startGame);
   if (gameRestartBtn) gameRestartBtn.addEventListener('click', startGame);
 
   /* ============ Jump to games ============ */
   var jumpGamesBtn = document.getElementById('jump-games');
   if (jumpGamesBtn) {
-    jumpGamesBtn.addEventListener('click', function () {
-      tabs.forEach(function (t) { t.classList.remove('active'); });
-      panels.forEach(function (p) { p.classList.remove('active'); });
-      var g = document.querySelector('[data-tab="games"]');
-      var gp = document.getElementById('tab-games');
-      if (g) g.classList.add('active');
-      if (gp) gp.classList.add('active');
-    });
+    jumpGamesBtn.addEventListener('click', function () { switchTab('games'); });
   }
 
   /* ============ INIT ============ */
   function init() {
     syncGradePills();
+    updateWrongUi();
     renderWords();
     syncThemeUi(currentTheme());
     initCompat();

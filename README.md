@@ -28,6 +28,7 @@
 - **点击发音**：调用浏览器内置 Web Speech API 朗读单词或整句对话；浏览器不支持或缺少英文语音包时弹出提示，建议改用 Chrome / Safari / Edge
 - **连续播放**：场景对话「播放全部」、歌曲「朗读歌词」在同一篇内逐句跟读，可随时停止；读完当前篇 / 当前首即停，不自动续播下一篇 / 下一首
 - **深色模式**：跟随系统偏好，手动切换后记忆在 `localStorage`
+- **搜索**：顶栏搜索框按当前页签实时过滤——单词支持英文 / 中文 / 音标，情景 / 歌曲 / 故事支持标题与内容；按 `/` 快速聚焦、`Esc` 或点 × 清空；游戏页签自动隐藏
 - **年级记忆**：上次选择的年级保存在 `localStorage`，下次打开保持同一视图
 - **键盘友好**：卡片与对话句子支持 Tab 聚焦与回车触发
 - **响应式布局**：桌面五列、平板三到四列、手机两列网格；年级与曲目导航横向滚动，不挤压内容；尊重 `prefers-reduced-motion`
@@ -83,7 +84,7 @@ python -m http.server 8080
 
 ### 推送后的自动检查（CI）
 
-`.github/workflows/static.yml` 在 push 到 `main` 时先跑 `test` job，全部通过才会进入 `deploy` 发布 Pages：
+`.github/workflows/static.yml` 在 push 到 `main`、开 PR 或手动触发时先跑 `test` job，全部通过且非 PR 时才进入 `deploy` 发布 Pages（只上传 `index.html`、`favicon.svg`、`.nojekyll`、`assets/`、`music/`）：
 
 | 检查 | 命令 |
 |---|---|

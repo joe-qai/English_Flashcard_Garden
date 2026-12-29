@@ -973,15 +973,124 @@
     });
   }
 
-  /* ============ TABS ============ */
+  /* ============ TABS & SEARCH ============ */
   var tabs = document.querySelectorAll('.tab');
   var panels = document.querySelectorAll('.tab-panel');
+  var searchWrap = document.getElementById('top-search');
+  var searchInput = document.getElementById('global-search');
+  var searchClear = document.getElementById('search-clear');
+  var searchQuery = '';
+  var SEARCH_PLACEHOLDERS = {
+    words: '搜索单词（英文 / 中文 / 音标）',
+    scenes: '搜索场景对话',
+    songs: '搜索歌曲与歌词',
+    stories: '搜索故事（标题 / 正文）',
+    games: ''
+  };
+
+  function activeTab() {
+    var el = document.querySelector('.tab.active');
+    return el ? el.dataset.tab : 'words';
+  }
   function switchTab(name) {
     tabs.forEach(function (t) { t.classList.toggle('active', t.dataset.tab === name); });
     panels.forEach(function (p) { p.classList.toggle('active', p.id === 'tab-' + name); });
+    if (searchWrap) searchWrap.hidden = name === 'games';
+    if (searchInput) searchInput.placeholder = SEARCH_PLACEHOLDERS[name] || '搜索…';
+    applySearch();
   }
   tabs.forEach(function (btn) {
     btn.addEventListener('click', function () { switchTab(btn.dataset.tab); });
+  });
+
+  function searchTextOf(item) {
+    if (!item) return '';
+    var parts = [item.en, item.zh, item.id, item.ipa];
+    if (Array.isArray(item.lines)) {
+      item.lines.forEach(function (l) { parts.push(l.en, l.zh, l.who); });
+    }
+    if (Array.isArray(item.sentences)) {
+      item.sentences.forEach(function (s) { parts.push(s.en, s.zh); });
+    }
+    if (Array.isArray(item.words)) {
+      item.words.forEach(function (w) { parts.push(w.en, w.zh, w.ipa); });
+    }
+    return parts.join(' ').toLowerCase();
+  }
+  function matchesSearch(item) {
+    return !searchQuery || searchTextOf(item).indexOf(searchQuery) !== -1;
+  }
+  function ensureSearchEmpty(tabsEl, panelEl) {
+    var empty = document.getElementById('search-empty-' + tabsEl.id);
+    if (!empty) {
+      empty = document.createElement('div');
+      empty.id = 'search-empty-' + tabsEl.id;
+      empty.className = 'search-empty';
+      empty.hidden = true;
+      panelEl.parentNode.insertBefore(empty, panelEl.nextSibling);
+    }
+    return empty;
+  }
+  // 过滤一种播放器（情景 / 歌曲 / 故事）的导航胶囊；不重建播放器，避免打断播放状态
+  function filterPlayerTabs(tabsEl, panelEl, items, dataAttr) {
+    if (!tabsEl || !panelEl) return;
+    var pills = tabsEl.querySelectorAll('.pill');
+    var firstMatch = null;
+    pills.forEach(function (pill) {
+      var id = pill.getAttribute('data-' + dataAttr);
+      var item = items.filter(function (x) { return x.id === id; })[0];
+      var ok = matchesSearch(item);
+      pill.hidden = !ok;
+      if (ok && !firstMatch) firstMatch = pill;
+    });
+    var active = tabsEl.querySelector('.pill.is-active');
+    if (active && active.hidden && firstMatch) firstMatch.click();
+    var empty = ensureSearchEmpty(tabsEl, panelEl);
+    var noMatch = !!searchQuery && !firstMatch;
+    empty.hidden = !noMatch;
+    if (noMatch) empty.textContent = '没有找到与「' + searchInput.value.trim() + '」匹配的内容';
+    panelEl.hidden = noMatch;
+  }
+
+  function applySearch() {
+    var tab = activeTab();
+    if (tab === 'games') return;
+    if (tab === 'words') renderWords();
+    if (tab === 'scenes' || !searchQuery) {
+      filterPlayerTabs(document.getElementById('scene-tabs'), document.getElementById('scene-panel'), getFilteredScenes(), 'scene');
+    }
+    if (tab === 'songs' || !searchQuery) {
+      filterPlayerTabs(document.getElementById('song-tabs'), document.getElementById('song-panel'), SONGS, 'song');
+    }
+    if (tab === 'stories' || !searchQuery) {
+      filterPlayerTabs(document.getElementById('story-tabs'), document.getElementById('story-panel'), STORIES, 'story');
+    }
+  }
+
+  if (searchInput) {
+    searchInput.addEventListener('input', function () {
+      searchQuery = searchInput.value.trim().toLowerCase();
+      if (searchClear) searchClear.hidden = !searchInput.value;
+      applySearch();
+    });
+    searchInput.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape') { searchInput.value = ''; searchInput.dispatchEvent(new Event('input')); searchInput.blur(); }
+    });
+  }
+  if (searchClear) {
+    searchClear.addEventListener('click', function () {
+      searchInput.value = '';
+      searchInput.dispatchEvent(new Event('input'));
+      searchInput.focus();
+    });
+  }
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key !== '/' || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    var t = ev.target || {};
+    if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable) return;
+    if (activeTab() === 'games' || !searchInput) return;
+    ev.preventDefault();
+    searchInput.focus();
   });
 
   /* ============ WORDS TAB ============ */
@@ -1237,6 +1346,7 @@
       pic.width = 56;
       pic.height = 56;
       pic.decoding = 'async';
+      pic.loading = 'lazy';
       figure.appendChild(pic);
     } else if (word.icon) {
       var emoji = document.createElement('span');
@@ -1340,13 +1450,18 @@
   function renderWords() {
     var items = collectWords();
     if (state.review) items = items.filter(function (it) { return isDue(it.word.en); });
+    if (searchQuery) items = items.filter(function (it) {
+      return (it.word.en + ' ' + it.word.zh + ' ' + (it.word.ipa || '')).toLowerCase().indexOf(searchQuery) !== -1;
+    });
     gridEl.textContent = '';
     if (!items.length) {
       gridEl.hidden = true;
       emptyEl.hidden = false;
-      emptyTextEl.textContent = state.review
-        ? '今天没有到期的复习词，点开新卡片标「认识 / 不认识」就能安排复习啦'
-        : (state.grade === 'ext' ? '暂无拓展词' : '该年级暂无单词');
+      emptyTextEl.textContent = searchQuery
+        ? '没有找到与「' + searchInput.value.trim() + '」匹配的单词，试试别的关键词或清空搜索'
+        : state.review
+          ? '今天没有到期的复习词，点开新卡片标「认识 / 不认识」就能安排复习啦'
+          : (state.grade === 'ext' ? '暂无拓展词' : '该年级暂无单词');
     } else {
       gridEl.hidden = false;
       emptyEl.hidden = true;
@@ -1884,6 +1999,7 @@
       btn.classList.add('is-active');
       sceneGroup = btn.dataset.sceneGroup;
       initScenePlayer();
+      applySearch();
     });
   });
 
@@ -2569,12 +2685,12 @@
   function init() {
     syncGradePills();
     updateWrongUi();
-    renderWords();
     syncThemeUi(currentTheme());
     initCompat();
     initScenePlayer();
     initSongPlayer();
     initStories();
+    switchTab('words');
     // 全局中文开关（只影响中文，英文与音标始终显示）
     var zhToggle = document.getElementById('zh-toggle');
     if (zhToggle) zhToggle.addEventListener('click', toggleZh);

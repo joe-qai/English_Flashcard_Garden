@@ -564,7 +564,6 @@ window.DIALOGUE_SCENES = [
         zh: '打扰一下，现在几点了？',
         notes: {
           excuse: '/ɪkˈskjuːz/',
-          stranger: '/ˈstreɪndʒə(r)/'
         },
       },
       {

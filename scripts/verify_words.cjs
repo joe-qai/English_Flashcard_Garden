@@ -35,6 +35,26 @@ console.log('core missing grade', noGradeCore.length);
 const emptyCats = visible.filter((c) => !c.words.length).map((c) => c.id);
 console.log('empty visible cats', emptyCats);
 
+// 场景 / 歌曲的行内音标键（notes）必须能在对应英文句里匹配到，否则高亮标注静默失效
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const badNotes = [];
+for (const group of [
+  { label: 'scene', list: sb.window.DIALOGUE_SCENES },
+  { label: 'song', list: sb.window.SONG_LIBRARY },
+]) {
+  for (const item of group.list) {
+    for (const line of item.lines || []) {
+      for (const key of Object.keys(line.notes || {})) {
+        const re = new RegExp('\\b(' + escapeRe(key) + ')\\b', 'i');
+        if (!re.test(line.en || '')) {
+          badNotes.push(group.label + ':' + item.id + '「' + (line.en || '') + '」中的 notes 键 ' + key);
+        }
+      }
+    }
+  }
+}
+console.log('bad notes keys', badNotes.length, badNotes.slice(0, 5));
+
 // 有任何硬错误就返回非 0，供 CI 与本地脚本拦截
 const problems = [];
 if (!cats.length) problems.push('词库为空');
@@ -44,6 +64,7 @@ if (dupEn.length) problems.push('重复的英文词: ' + dupEn.join(', '));
 if (dupZh.length) problems.push('重复的中文释义: ' + dupZh.join(', '));
 if (dupStoryIds.length) problems.push('重复的故事 id: ' + dupStoryIds.join(', '));
 if (emptyCats.length) problems.push('空分类: ' + emptyCats.join(', '));
+if (badNotes.length) problems.push(badNotes.length + ' 个 notes 音标键不在所在句中: ' + badNotes.slice(0, 3).join('；'));
 if (problems.length) {
   console.error('✖ 词库校验失败：' + problems.join('；'));
   process.exit(1);

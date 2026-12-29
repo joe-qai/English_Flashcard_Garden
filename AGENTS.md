@@ -1,80 +1,71 @@
-# 项目上下文
+# 项目上下文 · 英文闪卡园（Flashcard Garden）
 
-### 版本技术栈
+## 技术栈与运行方式
 
-- **Framework**: Next.js 16 (App Router)
-- **Core**: React 19
-- **Language**: TypeScript 5
-- **UI 组件**: shadcn/ui (基于 Radix UI)
-- **Styling**: Tailwind CSS 4
+- **纯静态站点**：HTML / CSS / 原生 JavaScript，无框架、无构建、无后端、无外部依赖。
+- 双击 `index.html` 即可打开，也可用零依赖静态服务器 `node server.cjs`（默认 `http://localhost:5000`）。
+- 托管在 GitHub Pages（仓库 `joe-qai/English_Flashcard_Garden`），push 到 `main` 后由 `.github/workflows/static.yml` 先跑测试再自动发布。
+- 仓库根目录下的 `src/`、`public/`、`package.json`、`pnpm-lock.yaml`、Next.js 配置等是早期 Next.js 版本遗留，静态站点**完全不依赖**，不要往这些目录加新功能。
 
 ## 项目概述
 
-「英文闪卡园」—— 常见单词中英对照学习工具。按生活场景分类（水果/颜色/食物/动物/文具/家具/厨具），每张卡片展示图标（emoji 作图像）、英文、国际音标、中文释义。支持分类切换与关键词搜索。
+面向小学生的英语学习工具，词表对齐**沪教牛津版小学 1–6 年级教材单元**：1572 个词（1069 核心词 + 503 拓展词），另有 41 个场景对话、24 首英文歌（9 首带歌词）、33 篇中外故事与互动游戏。英式发音与拼写，深浅色主题、中文开关、`localStorage` 记忆学习状态。
 
-## 关键入口 / 核心模块
+## 关键入口与核心模块
 
-- `src/app/page.tsx`：首页（client 组件），分类导航 + 单词卡片网格 + 搜索
-- `src/lib/words.ts`：全部单词数据源。`Word` = { en, ipa, zh, icon }，`WordCategory` = { id, en, zh, icon, color, words }
-- `src/app/globals.css`：全局样式，`:root` 的 background 已改为奶白纸色
-- 产品设计风格见 `DESIGN.md`
+| 文件 | 职责 |
+|---|---|
+| `index.html` | 页面骨架：顶栏（CN / 游戏 / 音色选择 / 主题）、5 个 Tab、学习进度面板、今日复习条、游戏区 |
+| `assets/app.js` | 全部交互逻辑（IIFE，无模块打包）：主题、Tab、单词渲染与 SRS、语音朗读与兑底、场景/歌曲/故事播放器、游戏、进度面板 |
+| `assets/style.css` | 全部样式；设计基调见 `DESIGN.md` |
+| `assets/words.js` | 单词数据源，**由 `scripts/build_words.mjs` 生成，勿手改** |
+| `assets/scenes.js` / `songs.js` / `stories.js` | 场景对话 / 歌曲 / 故事数据源（可直接编辑） |
+| `assets/icons/*.svg` | 手绘实物图标（emoji 画不对或没有的词） |
+| `server.cjs` | 零依赖静态服务器（部署 / 本地预览） |
 
-## 目录结构
+## 数据流水线（改词库）
 
+`assets/words.js` 由以下输入合成，改完输入后跑 `node scripts/build_words.mjs`：
+
+- `data/textbook-index.json`：12 册教材单元词表（含页面音标）
+- `data/word-overrides.json`：跳过词、英文名、人工音标与释义修正、隐藏分类
+- `data/ipa-supplement.json`：缺失音标的英式补充
+- `data/word-icons.json`：人工 emoji 图标映射
+- 上一次的 `assets/words.js` 作为图标/音标/释义/拓展词的来源（幂等）
+
+词条结构：`{ en, ipa, zh, icon, pos, grade, term, unit, unitTitle, level }`，`level: 'core'` 为教材词，`extension` 为拓展词。图标写法：`emoji` / `assets/icons/xxx.svg` / `swatch: '#E23B3B'`（颜色类色片）。
+
+## 学习状态（localStorage）
+
+所有 key 以 `flashcard:` 开头，纯前端存储、无后端同步：
+
+- `theme` / `grade` / `zh` / `voice` / `voiceGood` / `voiceBad` / `gameScore`：界面与音色偏好
+- `seen`：点开过的词（生词小红点）
+- `srs`：Leitner 5 盒掌握度（1/2/4/7/15 天），`{ en: { box, right, wrong, due, last } }`
+- `wrong`：错词本，`{ en: { count, streak, last } }`，连续答对 2 次移出
+- `daily`：每日学过的词，`{ 'YYYY-MM-DD': ['apple', ...] }`，保留 60 天
+- `goal`：今日目标（默认 10）
+
+## 语音朗读约定
+
+- 统一走 Web Speech API（`speechSynthesis`），英式 `en-GB` 优先；右上角 🔊 可手动选音色。
+- 在线音色超时（3.5 秒）会自动换下一个英文音色；全部不可用时退回系统默认音色；上次真正出声的音色记在 `flashcard:voiceGood`，打不通的在线音色记在 `flashcard:voiceBad`（6 小时有效）。
+- 失败只是 15 秒冷却而非整页判死刑，下一次成功出声即自动恢复；场景「播放全部」与故事朗读有看门狗，会重试同一句换音色。
+- 诊断语音问题时优先用真实 Chrome/Edge 的 CDP 发带用户手势的点击；内置浏览器往往没有英文语音，测不出真实声音。
+
+## 校验、测试与协作约定
+
+```bash
+node --check assets/app.js
+node scripts/verify_words.cjs                                   # 词库自检，有硬错误 exit 1
+node --test skills/english-textbook-flashcards/tests/*.test.mjs # 38 项单测
 ```
-├── public/                 # 静态资源
-├── scripts/                # 构建与启动脚本
-│   ├── build.sh            # 构建脚本
-│   ├── dev.sh              # 开发环境启动脚本
-│   ├── prepare.sh          # 预处理脚本
-│   └── start.sh            # 生产环境启动脚本
-├── src/
-│   ├── app/                # 页面路由与布局
-│   ├── components/ui/      # Shadcn UI 组件库
-│   ├── hooks/              # 自定义 Hooks
-│   ├── lib/                # 工具库
-│   │   ├── utils.ts        # 通用工具函数 (cn)
-│   │   └── words.ts        # 单词分类数据源
-│   └── server.ts           # 自定义服务端入口
-├── next.config.ts          # Next.js 配置
-├── package.json            # 项目依赖管理
-└── tsconfig.json           # TypeScript 配置
-```
 
-- 项目文件（如 app 目录、pages 目录、components 等）默认初始化到 `src/` 目录下。
-- `.coze`：`project_type=web`，`preview_enable=enabled`，`[dev]` 走 `scripts/prepare.sh`+`dev.sh`，`[deploy]` 走 `scripts/build.sh`+`start.sh`（Next.js+tsup 自定义服务器，固定端口 5000）。
-- `.preview`：`expose_port = 5000`，已加入 `.gitignore`。
-- 本项目为纯静态展示，无后端 API，交付验收走 `test_run` 空数组（lint + ts-check + 服务探活）。
+- **模板同步**：`index.html`、`assets/app.js`、`assets/style.css` 必须与 `skills/english-textbook-flashcards/templates/site/` 下的同名文件保持一致；CI 会校验，改完记得 `cp` 同步。
+- **CI**：`.github/workflows/static.yml` 在 push 到 `main` 与 PR 时运行 `test` job（语法 / 词库 / skill 单测 / 模板同步），通过后才部署 Pages。
+- **不做大重构**：在没有重大错误时不拆分 `app.js` 或抽语音单例，优先小步增量改动并靠 CI 测试保障质量。
+- **完成后及时推送**：每轮改动验证通过后 commit 并 push 到 `main`，让 GitHub Pages 自动发布；GitHub token 在 Windows 用户环境变量 `GITHUB_TOKEN` 中（bash 会话不继承，需用 PowerShell 读取后临时传给 git，不要写进仓库配置）。
 
-## 包管理规范
+## 项目自带 Skill
 
-**仅允许使用 pnpm** 作为包管理器，**严禁使用 npm 或 yarn**。
-**常用命令**：
-- 安装依赖：`pnpm add <package>`
-- 安装开发依赖：`pnpm add -D <package>`
-- 安装所有依赖：`pnpm install`
-- 移除依赖：`pnpm remove <package>`
-
-## 开发规范
-
-### 编码规范
-
-- 默认按 TypeScript `strict` 心智写代码；优先复用当前作用域已声明的变量、函数、类型和导入，禁止引用未声明标识符或拼错变量名。
-- 禁止隐式 `any` 和 `as any`；函数参数、返回值、解构项、事件对象、`catch` 错误在使用前应有明确类型或先完成类型收窄，并清理未使用的变量和导入。
-
-### next.config 配置规范
-
-- 配置的路径不要写死绝对路径，必须使用 path.resolve(__dirname, ...)、import.meta.dirname 或 process.cwd() 动态拼接。
-
-### Hydration 问题防范
-
-1. 严禁在 JSX 渲染逻辑中直接使用 typeof window、Date.now()、Math.random() 等动态数据。**必须使用 'use client' 并配合 useEffect + useState 确保动态内容仅在客户端挂载后渲染**；同时严禁非法 HTML 嵌套（如 <p> 嵌套 <div>）。
-2. **禁止使用 head 标签**，优先使用 metadata，详见文档：https://nextjs.org/docs/app/api-reference/functions/generate-metadata
-   1. 三方 CSS、字体等资源可在 `globals.css` 中顶部通过 `@import` 引入或使用 next/font
-   2. preload, preconnect, dns-prefetch 通过 ReactDOM 的 preload、preconnect、dns-prefetch 方法引入
-   3. json-ld 可阅读 https://nextjs.org/docs/app/guides/json-ld
-
-## UI 设计与组件规范 (UI & Styling Standards)
-
-- 模板默认预装核心组件库 `shadcn/ui`，位于`src/components/ui/`目录下
-- Next.js 项目**必须默认**采用 shadcn/ui 组件、风格和规范，**除非用户指定用其他的组件和规范。**
+`skills/english-textbook-flashcards/` 是仓库内的流水线技能：导入新册、只读校对、空目录建站，含 `profiles/hjbsz.json`（沪教牛津版档案）、脚本与测试。可直接命令行调用 `node skills/english-textbook-flashcards/scripts/<name>.mjs`；详细说明见该目录的 `SKILL.md` 与 `docs/specs/`。

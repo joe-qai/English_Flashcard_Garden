@@ -1,5 +1,7 @@
 # projects
 
+> ⚠️ **历史文档**：这是早期 Next.js 版本由扣子编程 CLI 生成的说明，当前站点已改为纯静态 HTML/CSS/JS，不再依赖 Next.js。现状请以 [README.md](./README.md) 与 [docs/SOURCES.md](./docs/SOURCES.md) 为准；本文件仅保留作历史参考。
+
 这是一个基于 [Next.js 16](https://nextjs.org) + [shadcn/ui](https://ui.shadcn.com) 的全栈应用项目，由扣子编程 CLI 创建。
 
 ## 快速开始

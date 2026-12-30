@@ -90,7 +90,7 @@ node <skill>/scripts/scaffold.mjs --target <目录>
 1. **校对只读**：唯一写操作是报告文件。
 2. **写入前必须确认**：merge 默认 dry-run；`--write` 是用户的明确授权。
 3. **删除要单独确认**：有删除项时额外要求 `--allow-remove`。
-4. **音标优先级固定**：人工 override > 旧词库/词典 > 补充表 > 页面音标。页面音标只作候选。
+4. **音标优先级固定**：人工 override > 旧词库音标 > 补充表 > 页面音标（与 `scripts/build_words.mjs` 一致，来源说明见 `docs/SOURCES.md`）。页面音标只作候选。
 5. **地区/年份只用于定位教材**，不写进站点文案、报告标题或提交信息。
 6. **不自动发布**：commit / push 必须由用户明确触发。
 

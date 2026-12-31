@@ -484,6 +484,35 @@ input { font-family: inherit; }
 }
 .report-btn:hover { border-color: var(--brand); color: var(--brand); }
 .report-btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.density-btn {
+  padding: 4px 10px; border-radius: 20px;
+  border: 1.5px solid var(--border); background: var(--bg);
+  font-size: 0.74rem; font-weight: 600; white-space: nowrap;
+  transition: all 0.15s;
+}
+.density-btn:hover { border-color: var(--cat); }
+.density-btn:focus-visible { outline: 2px solid var(--cat); outline-offset: 2px; }
+
+/* 紧凑版：一屏让出更多空间给单词卡片，默认开启 */
+.progress-panel.is-compact { gap: 5px; padding: 8px 12px; }
+.progress-panel.is-compact .progress-title { font-size: 0.82rem; }
+.progress-panel.is-compact .progress-stage { font-size: 0.72rem; }
+.progress-panel.is-compact .pbar { height: 6px; }
+.progress-panel.is-compact .progress-stats { gap: 2px 12px; font-size: 0.7rem; }
+.progress-panel.is-compact .progress-stats b { font-size: 0.78rem; }
+.progress-panel.is-compact .progress-row { gap: 4px 12px; }
+.progress-panel.is-compact .today-box { gap: 4px 8px; font-size: 0.7rem; }
+.progress-panel.is-compact .today-count b { font-size: 0.78rem; }
+.progress-panel.is-compact .today-bar, .progress-panel.is-compact .goal-chips,
+.progress-panel.is-compact .streak-best, .progress-panel.is-compact .week-wrap,
+.progress-panel.is-compact .progress-hint { display: none; }
+.progress-panel.is-compact .streak-box { font-size: 0.7rem; }
+.progress-panel.is-compact .streak-box b { font-size: 0.78rem; }
+.progress-panel.is-compact .progress-foot { justify-content: flex-end; }
+.progress-panel.is-compact.has-notice .progress-hint {
+  display: block; flex: 1; font-size: 0.7rem; color: var(--cat);
+}
+.progress-panel.is-compact .wrong-practice { padding: 2px 10px; font-size: 0.68rem; }
 
 
 /* ---------- Report card modal ---------- */
@@ -646,8 +675,9 @@ input { font-family: inherit; }
   white-space: nowrap;
   transition: all 0.15s ease;
 }
-.wrong-practice:hover:not(:disabled) { border-color: var(--cat); }
-.wrong-practice:disabled { opacity: 0.45; cursor: default; }
+.wrong-practice:hover { border-color: var(--cat); }
+.wrong-practice:focus-visible { outline: 2px solid var(--cat); outline-offset: 2px; }
+.wrong-practice.is-idle { opacity: 0.6; }
 
 /* ---------- Grade filter ---------- */
 .grade-nav {

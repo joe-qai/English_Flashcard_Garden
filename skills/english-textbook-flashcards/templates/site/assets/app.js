@@ -28,6 +28,7 @@
   var KEY_WRONG = 'flashcard:wrong';
   var KEY_DAILY = 'flashcard:daily';
   var KEY_GOAL = 'flashcard:goal';
+  var KEY_COMPACT = 'flashcard:compact';
   // Leitner 5 盒：认识后依次间隔 1 / 2 / 4 / 7 / 15 天，不认识则当天再复习
   var SRS_INTERVALS = [1, 2, 4, 7, 15];
   var DEFAULT_GOAL = 10;
@@ -1191,6 +1192,38 @@
   var streakBestEl = document.getElementById('streak-best');
   var weekStripEl = document.getElementById('week-strip');
   var wrongPracticeBtn = document.getElementById('wrong-practice');
+  var progressPanelEl = document.getElementById('progress-panel');
+  var densityBtn = document.getElementById('progress-density');
+  var compact = readStore(KEY_COMPACT) !== '0';
+  var compactNoticeTimer = null;
+
+  function syncDensityUi() {
+    if (progressPanelEl) progressPanelEl.classList.toggle('is-compact', compact);
+    if (densityBtn) {
+      densityBtn.textContent = compact ? '展开' : '紧凑';
+      densityBtn.setAttribute('aria-pressed', compact ? 'true' : 'false');
+    }
+  }
+  if (densityBtn) {
+    densityBtn.addEventListener('click', function () {
+      compact = !compact;
+      writeStore(KEY_COMPACT, compact ? '1' : '0');
+      syncDensityUi();
+    });
+  }
+  syncDensityUi();
+
+  function showProgressNotice(msg) {
+    if (!progressHintEl) return;
+    progressHintEl.textContent = msg;
+    if (progressPanelEl) progressPanelEl.classList.add('has-notice');
+    if (compactNoticeTimer) window.clearTimeout(compactNoticeTimer);
+    compactNoticeTimer = window.setTimeout(function () {
+      if (progressPanelEl) progressPanelEl.classList.remove('has-notice');
+      updateProgressUi();
+    }, 5000);
+  }
+
   var WEEKDAY_LABELS = ['日', '一', '二', '三', '四', '五', '六'];
 
   function masteredTotal() {
@@ -1272,7 +1305,13 @@
       else if (next) progressHintEl.textContent = '再掌握 ' + (next.min - totalMastered) + ' 词 → ' + next.icon + ' ' + next.name;
       else progressHintEl.textContent = '已经到最高阶段啦 🎉';
     }
-    if (wrongPracticeBtn) wrongPracticeBtn.disabled = wrongCount() < 4;
+    if (wrongPracticeBtn) {
+      var n = wrongCount();
+      wrongPracticeBtn.classList.toggle('is-idle', n < 4);
+      wrongPracticeBtn.title = n < 4
+        ? '错词本不足 4 个，先在单词卡标「不认识」或答错几题吧'
+        : '集中练习错词本里的 ' + n + ' 个单词';
+    }
     renderWeekStrip();
   }
 
@@ -1287,7 +1326,10 @@
   }
   if (wrongPracticeBtn) {
     wrongPracticeBtn.addEventListener('click', function () {
-      if (wrongCount() < 4) return;
+      if (wrongCount() < 4) {
+        showProgressNotice('错词本还不到 4 个词，先在单词卡标「不认识」，或答错几题就能来练啦');
+        return;
+      }
       switchTab('games');
       if (gameCatSelect) {
         gameCatSelect.value = 'wrong';

@@ -1498,13 +1498,8 @@
     reportText(ctx, '✨ 本周小结', 100, 1084, 22, C.green, 800);
     reportText(ctx, '连续打卡 ' + d.streak + ' 天，本周学了 ' + d.weekWords + ' 个词，', 100, 1122, 19, C.text, 500);
     reportText(ctx, '继续保持每天一点点，小苗正在慢慢长大～', 100, 1156, 19, C.text, 500);
-    reportText(ctx, '简洁版 · 不含错词，适合分享给长辈 / 家长群', 100, 1190, 15, C.muted, 400);
 
-    // 底部：左侧说明，右侧项目二维码
-    reportRoundRect(ctx, 76, 1234, 598, 1, 0); ctx.fillStyle = C.line; ctx.fill();
-    reportText(ctx, '英文闪卡园 · Flashcard Garden', 76, 1272, 19, C.text, 700);
-    reportText(ctx, '纯本地生成 · 不上传任何数据', 76, 1304, 16, C.muted, 400);
-    reportText(ctx, '长按识别二维码，打开闪卡园继续学习', 76, 1340, 16, C.orange, 600);
+    // 底部：仅保留右下项目二维码
     if (reportQr.complete && reportQr.naturalWidth) {
       reportRoundRect(ctx, 566, 1250, 108, 108, 10); ctx.fillStyle = '#FFFFFF'; ctx.fill();
       ctx.strokeStyle = C.border; ctx.lineWidth = 1.5; ctx.stroke();

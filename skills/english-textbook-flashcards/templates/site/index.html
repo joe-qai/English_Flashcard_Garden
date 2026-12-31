@@ -12,7 +12,7 @@
   <meta property="og:description" content="覆盖小学 1–6 年级教材单元的双语闪卡：英式发音、生词高亮、点击看音标；含场景对话、英文歌谣、中国故事与互动游戏。" />
   <meta property="og:locale" content="zh_CN" />
   <link rel="icon" href="favicon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="assets/style.css?v=report1" />
+  <link rel="stylesheet" href="assets/style.css?v=speak2" />
   <script>
     (function(){try{var t=localStorage.getItem('flashcard:theme');if(!t){t=window.matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';}document.documentElement.setAttribute('data-theme',t);}catch(e){}})();
   </script>
@@ -181,6 +181,7 @@
           <option value="zh-en">中文 → 英文</option>
           <option value="listen">🔊 听音选词</option>
           <option value="spell">⌨️ 拼写单词</option>
+          <option value="speak">看中文说英文</option>
         </select>
         <select id="game-cat" class="game-select">
           <option value="all">全部分类</option>
@@ -201,6 +202,17 @@
         <button id="game-spell-submit" class="play-btn" type="button">提交</button>
       </div>
       <div class="game-spell-hint" id="game-spell-hint" hidden></div>
+      <div class="game-speak" id="game-speak" hidden>
+        <div class="game-speak-actions">
+          <button id="game-speak-std" class="speak-btn" type="button">听标准发音</button>
+          <button id="game-speak-rec" class="speak-btn is-primary" type="button">开始录音</button>
+          <button id="game-speak-replay" class="speak-btn" type="button" disabled>回放录音</button>
+          <button id="game-speak-ok" class="speak-btn is-ok" type="button" disabled>我读对了</button>
+          <button id="game-speak-again" class="speak-btn is-again" type="button" disabled>再练一次</button>
+        </div>
+        <p id="game-speak-status" class="game-speak-status">先听标准发音，再点「开始录音」</p>
+        <audio id="game-speak-audio" hidden></audio>
+      </div>
       <div id="game-feedback" class="game-feedback" hidden></div>
     </div>
     <div id="game-scoreboard" class="scoreboard" hidden>
@@ -243,6 +255,6 @@
 <script src="assets/scenes.js?v=textbook9"></script>
 <script src="assets/songs.js?v=textbook9"></script>
 <script src="assets/stories.js?v=textbook9"></script>
-<script src="assets/app.js?v=report1"></script>
+<script src="assets/app.js?v=speak2"></script>
 </body>
 </html>

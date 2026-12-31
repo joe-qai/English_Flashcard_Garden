@@ -65,6 +65,61 @@
       return obj && typeof obj === 'object' ? obj : {};
     } catch (e) { return {}; }
   }
+
+  /* ============ 录音跟读：MediaRecorder，音频只存内存 Blob，不落盘不上传 ============ */
+  var MAX_RECORD_SEC = 8;
+  function createVoiceRecorder(opts) {
+    var rec = null, chunks = [], stream = null, url = null, timer = null, sec = 0, active = false;
+    function stop() {
+      if (timer) { window.clearInterval(timer); timer = null; }
+      if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; }
+      if (rec && rec.state !== 'inactive') { try { rec.stop(); } catch (e) {} }
+      active = false;
+      opts.onStop();
+    }
+    function cleanup() {
+      if (timer) { window.clearInterval(timer); timer = null; }
+      if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; }
+      if (rec && rec.state !== 'inactive') { try { rec.stop(); } catch (e) {} }
+      active = false;
+      if (url) { URL.revokeObjectURL(url); url = null; }
+    }
+    function start() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+        opts.onFallback('当前环境不支持录音，已降级为「听标准音 + 自评」');
+        return;
+      }
+      navigator.mediaDevices.getUserMedia({ audio: true }).then(function (s) {
+        stream = s; chunks = [];
+        try { rec = new MediaRecorder(s); } catch (e) {
+          cleanup();
+          opts.onFallback('录音初始化失败，已降级为「听标准音 + 自评」');
+          return;
+        }
+        rec.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
+        rec.onstop = function () {
+          if (url) { URL.revokeObjectURL(url); url = null; }
+          if (!chunks.length) return;
+          url = URL.createObjectURL(new Blob(chunks, { type: rec.mimeType || 'audio/webm' }));
+          opts.onReady(url);
+        };
+        rec.start();
+        active = true;
+        sec = 0;
+        opts.onTick(0);
+        opts.onStart();
+        timer = window.setInterval(function () {
+          sec++;
+          opts.onTick(sec);
+          if (sec >= MAX_RECORD_SEC) stop();
+        }, 1000);
+      }).catch(function () {
+        cleanup();
+        opts.onFallback('麦克风未授权或不可用，已降级为「听标准音 + 自评」');
+      });
+    }
+    return { start: start, stop: stop, cleanup: cleanup, isActive: function () { return active; } };
+  }
   // 按本地自然日计天数，避免跨时区或 UTC 零点导致的复习日错位
   function todayIndex() {
     var d = new Date();
@@ -993,6 +1048,8 @@
     return el ? el.dataset.tab : 'words';
   }
   function switchTab(name) {
+    if (typeof clearGameSpeak === 'function') clearGameSpeak();
+    PLAYERS.forEach(function (p) { if (p.cleanupRoleplay) p.cleanupRoleplay(); });
     tabs.forEach(function (t) { t.classList.toggle('active', t.dataset.tab === name); });
     panels.forEach(function (p) { p.classList.toggle('active', p.id === 'tab-' + name); });
     if (searchWrap) searchWrap.hidden = name === 'games';
@@ -1927,7 +1984,44 @@
     var list = Array.isArray(config.items) ? config.items : [];
     if (!list.length || !config.tabsEl || !config.panelEl) return null;
     var tabs = {};
-    var state2 = { id: '', item: null, playing: false, audioActive: false, token: 0, lines: [], lineEls: [], playBtn: null };
+    var state2 = { id: '', item: null, playing: false, audioActive: false, roleplay: false, myRole: '', token: 0, lines: [], lineEls: [], playBtn: null };
+    var roleRec = null, roleUrl = null, roleAudio = null;
+    var roleBtns = {};
+    function cleanupRoleplay() {
+      if (roleRec) roleRec.cleanup();
+      roleUrl = null;
+      if (roleAudio) { roleAudio.pause(); roleAudio.removeAttribute('src'); }
+      if (roleBtns.rec) { roleBtns.rec.textContent = '开始录音'; roleBtns.rec.disabled = false; }
+      if (roleBtns.replay) roleBtns.replay.disabled = true;
+      if (roleBtns.ok) roleBtns.ok.disabled = true;
+      if (roleBtns.again) roleBtns.again.disabled = true;
+    }
+    if (config.roleplay) {
+      roleRec = createVoiceRecorder({
+        onStart: function () {
+          if (roleBtns.rec) roleBtns.rec.textContent = '结束录音';
+          if (roleBtns.status) roleBtns.status.textContent = '正在录音… 最多 8 秒';
+          if (roleBtns.replay) roleBtns.replay.disabled = true;
+          if (roleBtns.ok) roleBtns.ok.disabled = true;
+          if (roleBtns.again) roleBtns.again.disabled = true;
+        },
+        onTick: function (s) { if (roleBtns.status && s) roleBtns.status.textContent = '正在录音… ' + s + 's / 8s'; },
+        onReady: function (url) {
+          roleUrl = url;
+          if (roleAudio) roleAudio.src = url;
+          if (roleBtns.replay) roleBtns.replay.disabled = false;
+          if (roleBtns.ok) roleBtns.ok.disabled = false;
+          if (roleBtns.again) roleBtns.again.disabled = false;
+          if (roleBtns.status) roleBtns.status.textContent = '录好了！回放听听，再选「我读对了」或「再练一次」';
+        },
+        onFallback: function (msg) {
+          if (roleBtns.status) roleBtns.status.textContent = msg;
+          if (roleBtns.ok) roleBtns.ok.disabled = false;
+          if (roleBtns.again) roleBtns.again.disabled = false;
+        },
+        onStop: function () { if (roleBtns.rec) roleBtns.rec.textContent = '开始录音'; }
+      });
+    }
 
     function buildTabs() {
       var frag = document.createDocumentFragment();
@@ -1970,6 +2064,92 @@
       appendAnnotated(container, text, notes, true);
     }
 
+    function buildRoleplayBar(item) {
+      var roles = [];
+      state2.lines.forEach(function (l) { if (l.who && roles.indexOf(l.who) === -1) roles.push(l.who); });
+      if (!roles.length) return document.createTextNode('');
+      if (!state2.myRole || roles.indexOf(state2.myRole) === -1) state2.myRole = roles[roles.length - 1];
+      var myIdx = -1;
+      for (var i = 0; i < state2.lines.length; i++) {
+        if (state2.lines[i].who === state2.myRole && i > 0 && state2.lines[i - 1].who !== state2.myRole) { myIdx = i; break; }
+      }
+      if (myIdx === -1) {
+        for (var j = 0; j < state2.lines.length; j++) { if (state2.lines[j].who === state2.myRole) { myIdx = j; break; } }
+      }
+      var mine = state2.lines[myIdx] || {};
+      var other = myIdx > 0 ? state2.lines[myIdx - 1] : null;
+      var wrap = document.createElement('div'); wrap.className = 'roleplay-bar';
+
+      var roleRow = document.createElement('div'); roleRow.className = 'roleplay-row';
+      roleRow.appendChild(document.createTextNode('我演：'));
+      roles.forEach(function (r) {
+        var b = document.createElement('button');
+        b.type = 'button'; b.className = 'speak-btn' + (r === state2.myRole ? ' is-primary' : '');
+        b.textContent = r;
+        b.addEventListener('click', function () { state2.myRole = r; render(item.id); });
+        roleRow.appendChild(b);
+      });
+      wrap.appendChild(roleRow);
+
+      if (other) {
+        var otherRow = document.createElement('div'); otherRow.className = 'roleplay-row';
+        var otherText = document.createElement('span');
+        otherText.className = 'roleplay-other';
+        otherText.textContent = other.who + '：' + other.en + '（' + other.zh + '）';
+        otherRow.appendChild(otherText);
+        var playOther = document.createElement('button');
+        playOther.type = 'button'; playOther.className = 'speak-btn';
+        playOther.textContent = '播放对方台词';
+        playOther.addEventListener('click', function () {
+          var cast = getSceneCast(state2);
+          speak(other.en, playOther, other.who ? cast[other.who] : null, sentenceTone(other.en, item.mood));
+        });
+        otherRow.appendChild(playOther);
+        wrap.appendChild(otherRow);
+      }
+
+      var mineRow = document.createElement('div'); mineRow.className = 'roleplay-row';
+      var mineText = document.createElement('span');
+      mineText.className = 'roleplay-mine';
+      mineText.textContent = '我来说：' + (mine.zh || '');
+      mineRow.appendChild(mineText);
+      wrap.appendChild(mineRow);
+
+      var btns = document.createElement('div'); btns.className = 'game-speak-actions';
+      var recBtn = document.createElement('button');
+      recBtn.type = 'button'; recBtn.className = 'speak-btn is-primary'; recBtn.textContent = '开始录音';
+      recBtn.addEventListener('click', function () {
+        if (roleRec.isActive()) roleRec.stop(); else roleRec.start();
+      });
+      var replayBtn = document.createElement('button');
+      replayBtn.type = 'button'; replayBtn.className = 'speak-btn'; replayBtn.textContent = '回放录音'; replayBtn.disabled = true;
+      replayBtn.addEventListener('click', function () { if (roleUrl) { try { roleAudio.play(); } catch (e) {} } });
+      var okBtn = document.createElement('button');
+      okBtn.type = 'button'; okBtn.className = 'speak-btn is-ok'; okBtn.textContent = '我读对了'; okBtn.disabled = true;
+      var againBtn = document.createElement('button');
+      againBtn.type = 'button'; againBtn.className = 'speak-btn is-again'; againBtn.textContent = '再练一次'; againBtn.disabled = true;
+      function judge(ok) {
+        roleBtns.status.textContent = ok
+          ? '接话成功！参考句：' + (mine.en || '')
+          : '再听一遍对方台词，试着接出：' + (mine.en || '');
+        if (ok) speak(mine.en, null, null, null);
+        cleanupRoleplay();
+      }
+      okBtn.addEventListener('click', function () { judge(true); });
+      againBtn.addEventListener('click', function () { judge(false); });
+      [recBtn, replayBtn, okBtn, againBtn].forEach(function (b) { btns.appendChild(b); });
+      wrap.appendChild(btns);
+
+      var status = document.createElement('p'); status.className = 'game-speak-status';
+      status.textContent = '先听对方台词，再点「开始录音」接话';
+      wrap.appendChild(status);
+      var audioEl = document.createElement('audio'); audioEl.hidden = true;
+      wrap.appendChild(audioEl);
+      roleAudio = audioEl;
+      roleBtns = { rec: recBtn, replay: replayBtn, ok: okBtn, again: againBtn, status: status };
+      return wrap;
+    }
+
     function render(id, autoplay) {
       var item = list.find(function (s) { return s.id === id; }) || list[0];
       if (!item) return;
@@ -1981,6 +2161,7 @@
       state2.lineEls = [];
       state2.playing = false;
       state2.audioActive = false;
+      cleanupRoleplay();
       state2.token += 1;
       var panel = config.panelEl;
       if (state2.audioEl) { try { state2.audioEl.pause(); } catch (e) {} state2.audioEl = null; }
@@ -2017,6 +2198,16 @@
         playBtn.textContent = config.playLabel;
         playBtn.addEventListener('click', togglePlayback);
         actions.appendChild(playBtn);
+        if (config.roleplay) {
+          var rpBtn = document.createElement('button');
+          rpBtn.type = 'button'; rpBtn.className = 'play-btn';
+          rpBtn.textContent = state2.roleplay ? '退出角色扮演' : '角色扮演';
+          rpBtn.addEventListener('click', function () {
+            state2.roleplay = !state2.roleplay;
+            render(item.id);
+          });
+          actions.appendChild(rpBtn);
+        }
       }
       top.appendChild(icon); top.appendChild(meta); top.appendChild(actions);
 
@@ -2049,6 +2240,10 @@
         panel.appendChild(audioWrap);
       }
 
+      if (config.roleplay && state2.roleplay && state2.lines.length) {
+        panel.appendChild(buildRoleplayBar(item));
+      }
+
       var listEl = document.createElement('ol'); listEl.className = 'dialog';
       state2.lines.forEach(function (line) {
         var li = document.createElement('li');
@@ -2062,7 +2257,12 @@
         }
         var en = document.createElement('span');
         en.className = 'line-en'; en.lang = 'en';
-        appendWithNotes(en, line.en, line.notes);
+        if (config.roleplay && state2.roleplay && line.who === state2.myRole) {
+          en.classList.add('is-hidden-en');
+          en.textContent = '（我来说）';
+        } else {
+          appendWithNotes(en, line.en, line.notes);
+        }
         var zh = document.createElement('span');
         zh.className = 'line-zh'; zh.textContent = line.zh;
         btn.appendChild(en); btn.appendChild(zh);
@@ -2122,6 +2322,7 @@
       state2.token += 1;
       clearLineHighlight();
       updatePlayBtn();
+      cleanupRoleplay();
       if (state2.audioEl) { try { state2.audioEl.pause(); } catch (e) {} }
       if (!wasPlaying) return;
       if (speakTimer) { window.clearTimeout(speakTimer); speakTimer = null; }
@@ -2207,7 +2408,7 @@
       window.setTimeout(next, 120);
     }
 
-    var api = { buildTabs: buildTabs, render: render, stop: stop };
+    var api = { buildTabs: buildTabs, render: render, stop: stop, cleanupRoleplay: cleanupRoleplay };
     PLAYERS.push(api);
     return api;
   }
@@ -2247,6 +2448,7 @@
       playLabel: '▶ 播放全部',
       rate: 0.85,
       gap: 500,
+      roleplay: true,
     });
     if (scenePlayer) {
       scenePlayer._type = 'scene';
@@ -2616,6 +2818,49 @@
   var gameSpellInput = document.getElementById('game-spell-input');
   var gameSpellSubmit = document.getElementById('game-spell-submit');
   var gameSpellHint = document.getElementById('game-spell-hint');
+  var gameSpeakBox = document.getElementById('game-speak');
+  var gameSpeakStd = document.getElementById('game-speak-std');
+  var gameSpeakRec = document.getElementById('game-speak-rec');
+  var gameSpeakReplay = document.getElementById('game-speak-replay');
+  var gameSpeakOk = document.getElementById('game-speak-ok');
+  var gameSpeakAgain = document.getElementById('game-speak-again');
+  var gameSpeakStatus = document.getElementById('game-speak-status');
+  var gameSpeakAudio = document.getElementById('game-speak-audio');
+  var gameSpeakUrl = null;
+  var gameSpeakJudged = false;
+  var gameSpeakRecorder = createVoiceRecorder({
+    onStart: function () {
+      gameSpeakRec.textContent = '结束录音';
+      gameSpeakStatus.textContent = '正在录音… 最多 8 秒';
+      gameSpeakReplay.disabled = true; gameSpeakOk.disabled = true; gameSpeakAgain.disabled = true;
+    },
+    onTick: function (s) {
+      if (s) gameSpeakStatus.textContent = '正在录音… ' + s + 's / 8s';
+    },
+    onReady: function (url) {
+      gameSpeakUrl = url;
+      if (gameSpeakAudio) gameSpeakAudio.src = url;
+      gameSpeakReplay.disabled = false; gameSpeakOk.disabled = false; gameSpeakAgain.disabled = false;
+      gameSpeakStatus.textContent = '录好了！回放听听，再点「我读对了」或「再练一次」';
+    },
+    onFallback: function (msg) {
+      gameSpeakStatus.textContent = msg;
+      gameSpeakOk.disabled = false; gameSpeakAgain.disabled = false;
+    },
+    onStop: function () {
+      gameSpeakRec.textContent = '开始录音';
+    }
+  });
+  function clearGameSpeak() {
+    gameSpeakRecorder.cleanup();
+    gameSpeakUrl = null;
+    if (gameSpeakAudio) { gameSpeakAudio.pause(); gameSpeakAudio.removeAttribute('src'); }
+    gameSpeakJudged = false;
+    if (gameSpeakRec) { gameSpeakRec.textContent = '开始录音'; gameSpeakRec.disabled = false; }
+    if (gameSpeakReplay) gameSpeakReplay.disabled = true;
+    if (gameSpeakOk) gameSpeakOk.disabled = true;
+    if (gameSpeakAgain) gameSpeakAgain.disabled = true;
+  }
 
   var game = { mode: 'en-zh', cat: 'all', queue: [], index: 0, correct: 0, total: 0, streak: 0, maxStreak: 0, active: false };
 
@@ -2730,6 +2975,13 @@
     if (gameSpellHint) gameSpellHint.hidden = mode !== 'spell';
     if (gameSpellInput) { gameSpellInput.value = ''; gameSpellInput.disabled = false; }
     if (gameSpellSubmit) gameSpellSubmit.disabled = false;
+    if (mode === 'speak') {
+      clearGameSpeak();
+      if (gameSpeakStatus) gameSpeakStatus.textContent = '先听标准发音，再点「开始录音」';
+    } else {
+      clearGameSpeak();
+    }
+    if (gameSpeakBox) gameSpeakBox.hidden = mode !== 'speak';
 
     if (mode === 'en-zh') {
       if (gameWord) { gameWord.textContent = q.en; gameWord.lang = 'en'; }
@@ -2747,6 +2999,9 @@
         if (gameWord) { gameWord.textContent = q.zh; gameWord.lang = 'zh'; }
         if (gameContext) gameContext.textContent = '当前浏览器无法朗读，已改为看中文选英文';
       }
+    } else if (mode === 'speak') {
+      if (gameWord) { gameWord.textContent = q.zh; gameWord.lang = 'zh'; }
+      if (gameContext) gameContext.textContent = '看中文，说出英文单词';
     } else if (mode === 'spell') {
       if (gameWord) { gameWord.textContent = q.zh; gameWord.lang = 'zh'; }
       if (gameContext) gameContext.textContent = '看中文，拼出英文单词';
@@ -2767,7 +3022,7 @@
       }
     }
 
-    if (mode !== 'spell') {
+    if (mode !== 'spell' && mode !== 'speak') {
       var fullPool = getGamePool();
       var labelKey = mode === 'en-zh' ? 'zh' : 'en';
       // 优先用同分类词做干扰项，更像教材里的同类词练习
@@ -2809,6 +3064,36 @@
     } else if (mode === 'spell' && gameSpellInput) {
       try { gameSpellInput.focus({ preventScroll: true }); } catch (e) { gameSpellInput.focus(); }
     }
+  }
+
+  function judgeSpeak(ok) {
+    if (!game.active || game.mode !== 'speak' || gameSpeakJudged) return;
+    gameSpeakJudged = true;
+    var q = game.queue[game.index];
+    game.total++;
+    if (ok) {
+      game.correct++; game.streak++;
+      if (game.streak > game.maxStreak) game.maxStreak = game.streak;
+    } else { game.streak = 0; }
+    rateWord(q.en, ok);
+    if (gameSpeakOk) gameSpeakOk.disabled = true;
+    if (gameSpeakAgain) gameSpeakAgain.disabled = true;
+    if (gameSpeakRec) gameSpeakRec.disabled = true;
+    updateGameStats();
+    if (gameFeedback) {
+      gameFeedback.hidden = false;
+      gameFeedback.textContent = ok
+        ? '读对了！' + q.en + ' 已记入掌握度'
+        : '再练一次：' + q.en + (q.ipa ? ' ' + q.ipa : '') + '，已记入错词本';
+      gameFeedback.className = 'game-feedback ' + (ok ? 'feedback-correct' : 'feedback-wrong');
+    }
+    if (gameSpeakStatus) gameSpeakStatus.textContent = ok ? '很好，继续下一题' : '再听一遍标准音，下一题继续';
+    if (ok) speakGameWord(q.en);
+    var token = game.index;
+    window.setTimeout(function () {
+      gameSpeakRecorder.cleanup();
+      if (game.active && game.index === token) { game.index++; showQuestion(); }
+    }, ok ? 1200 : 1800);
   }
 
   function checkAnswer(selected) {
@@ -2861,6 +3146,7 @@
 
   function endGame() {
     game.active = false;
+    clearGameSpeak();
     if (gameArea) gameArea.hidden = true;
     if (gameScoreboard) {
       gameScoreboard.hidden = false;
@@ -2891,6 +3177,29 @@
     if (!normalizeSpell(val)) return; // 空输入不判题
     checkAnswer(val);
   }
+  if (gameSpeakStd) {
+    gameSpeakStd.addEventListener('click', function () {
+      if (!game.active || game.mode !== 'speak') return;
+      var q = game.queue[game.index];
+      if (q) speakGameWord(q.en);
+    });
+  }
+  if (gameSpeakRec) {
+    gameSpeakRec.addEventListener('click', function () {
+      if (!game.active || game.mode !== 'speak' || gameSpeakJudged) return;
+      if (gameSpeakRecorder.isActive()) gameSpeakRecorder.stop();
+      else gameSpeakRecorder.start();
+    });
+  }
+  if (gameSpeakReplay) {
+    gameSpeakReplay.addEventListener('click', function () {
+      if (!gameSpeakUrl || !gameSpeakAudio) return;
+      try { gameSpeakAudio.play(); } catch (e) {}
+    });
+  }
+  if (gameSpeakOk) gameSpeakOk.addEventListener('click', function () { judgeSpeak(true); });
+  if (gameSpeakAgain) gameSpeakAgain.addEventListener('click', function () { judgeSpeak(false); });
+
   if (gameSpellSubmit) gameSpellSubmit.addEventListener('click', submitSpell);
   if (gameSpellInput) {
     gameSpellInput.addEventListener('keydown', function (e) {

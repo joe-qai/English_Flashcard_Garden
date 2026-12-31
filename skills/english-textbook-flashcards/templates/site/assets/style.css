@@ -484,7 +484,7 @@ input { font-family: inherit; }
 }
 .report-btn:hover { border-color: var(--brand); color: var(--brand); }
 .report-btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
-@media (max-width: 560px) { .report-btn-text { display: none; } }
+
 
 /* ---------- Report card modal ---------- */
 .report-modal[hidden] { display: none; }

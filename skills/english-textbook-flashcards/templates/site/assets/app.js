@@ -1240,6 +1240,231 @@
     });
   }
 
+  /* ---- 学习周报卡片（简洁版，纯本地 canvas 绘制） ---- */
+  var reportModal = document.getElementById('report-modal');
+  var reportCanvas = document.getElementById('report-canvas');
+  var reportStatusEl = document.getElementById('report-status');
+  var reportQr = new Image();
+  var REPORT_FONT = 'ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif';
+  var REPORT_COLORS = {
+    bg: '#FAF7F0', card: '#FFFFFF', text: '#2A2A2E', muted: '#6E6A64',
+    border: 'rgba(0,0,0,0.09)', brand: '#F6A94D', green: '#2f9e5f',
+    orange: '#E68A2E', soft: '#FFF5E6', line: 'rgba(0,0,0,0.07)'
+  };
+  reportQr.onload = function () {
+    if (reportModal && !reportModal.hidden) drawReportCard();
+  };
+  reportQr.src = 'assets/qr-project.png?v=report1';
+
+  function reportData() {
+    var today = todayIndex();
+    var days = [];
+    var weekSet = {};
+    for (var i = 6; i >= 0; i--) {
+      var idx = today - i;
+      var list = dailyList(idx);
+      days.push({ idx: idx, key: dayKey(idx), count: list.length });
+      list.forEach(function (en) { weekSet[en] = 1; });
+    }
+    var masteredWeek = 0;
+    Object.keys(srs).forEach(function (en) {
+      var rec = srs[en];
+      if (rec && (Number(rec.box) || 0) >= SRS_INTERVALS.length &&
+          typeof rec.last === 'number' && rec.last >= today - 6 && rec.last <= today) masteredWeek++;
+    });
+    var totalMastered = masteredTotal();
+    var stageIdx = 0;
+    for (var s = 0; s < STAGES.length; s++) { if (totalMastered >= STAGES[s].min) stageIdx = s; }
+    return {
+      range: dayKey(today - 6).slice(5) + ' ~ ' + dayKey(today).slice(5),
+      masteredWeek: masteredWeek,
+      totalMastered: totalMastered,
+      stage: STAGES[stageIdx],
+      stageIdx: stageIdx,
+      next: STAGES[stageIdx + 1],
+      streak: currentStreak(),
+      best: bestStreak(),
+      weekWords: Object.keys(weekSet).length,
+      goal: goal,
+      todayDone: dailyList(today).length,
+      days: days
+    };
+  }
+
+  function reportRoundRect(ctx, x, y, w, h, r) {
+    r = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+  function reportText(ctx, s, x, y, size, color, weight, align) {
+    ctx.font = (weight || 400) + ' ' + size + 'px ' + REPORT_FONT;
+    ctx.fillStyle = color || REPORT_COLORS.text;
+    ctx.textAlign = align || 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText(s, x, y);
+    ctx.textAlign = 'left';
+  }
+
+  function drawReportCard() {
+    if (!reportCanvas) return null;
+    var ctx = reportCanvas.getContext('2d');
+    var C = REPORT_COLORS;
+    var d = reportData();
+    ctx.clearRect(0, 0, 750, 1420);
+
+    ctx.fillStyle = C.bg; ctx.fillRect(0, 0, 750, 1420);
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.08)'; ctx.shadowBlur = 24; ctx.shadowOffsetY = 6;
+    reportRoundRect(ctx, 36, 36, 678, 1348, 28); ctx.fillStyle = C.card; ctx.fill();
+    ctx.restore();
+    reportRoundRect(ctx, 36, 36, 678, 1348, 28); ctx.strokeStyle = C.border; ctx.lineWidth = 2; ctx.stroke();
+    ctx.save();
+    reportRoundRect(ctx, 36, 36, 678, 1348, 28); ctx.clip();
+    ctx.fillStyle = C.brand; ctx.fillRect(36, 36, 678, 12);
+    ctx.restore();
+
+    // 标题区（来源与统计口径真实，不写姓名/学校/定位）
+    reportText(ctx, '🃏', 76, 116, 40, C.text, 700);
+    reportText(ctx, '英文闪卡园', 132, 112, 34, C.text, 800);
+    reportText(ctx, 'Flashcard Garden · 学习周报', 132, 146, 19, C.muted, 500);
+    reportRoundRect(ctx, 76, 170, 598, 1, 0); ctx.fillStyle = C.line; ctx.fill();
+    reportText(ctx, d.range, 76, 206, 18, C.muted, 500);
+    reportText(ctx, '本周', 674, 206, 17, C.orange, 700, 'right');
+
+    // 主视觉：成长阶段 + 本周掌握
+    reportRoundRect(ctx, 76, 236, 598, 186, 20); ctx.fillStyle = C.soft; ctx.fill();
+    reportText(ctx, d.stage.icon, 120, 340, 76, C.text, 400);
+    reportText(ctx, d.stage.name, 120, 392, 20, C.orange, 700);
+    reportText(ctx, '本周掌握', 270, 294, 22, C.muted, 600);
+    reportText(ctx, String(d.masteredWeek), 270, 372, 70, C.green, 800);
+    ctx.font = '800 70px ' + REPORT_FONT;
+    reportText(ctx, '词', 270 + ctx.measureText(String(d.masteredWeek)).width + 12, 372, 26, C.green, 700);
+    reportText(ctx, d.next ? '再掌握 ' + (d.next.min - d.totalMastered) + ' 词 → ' + d.next.icon + ' ' + d.next.name : '已经到最高阶段啦 🎉', 270, 404, 18, C.muted, 600);
+
+    // 三个指标卡
+    var metrics = [
+      { label: '连续打卡', value: d.streak + ' 天', sub: '最长 ' + d.best + ' 天' },
+      { label: '本周学习', value: d.weekWords + ' 词', sub: '不同单词' },
+      { label: '今日目标', value: d.todayDone + ' / ' + d.goal, sub: '每天一点点' }
+    ];
+    metrics.forEach(function (m, i) {
+      var x = 76 + i * 204, y = 448, w = 190, h = 132;
+      reportRoundRect(ctx, x, y, w, h, 16); ctx.fillStyle = C.card; ctx.fill();
+      ctx.strokeStyle = C.border; ctx.lineWidth = 2; ctx.stroke();
+      reportText(ctx, m.label, x + 20, y + 35, 18, C.muted, 600);
+      reportText(ctx, m.value, x + 20, y + 86, 34, C.text, 800);
+      reportText(ctx, m.sub, x + 20, y + 114, 16, C.muted, 400);
+    });
+
+    // 最近 7 天柱状图
+    reportText(ctx, '最近 7 天', 76, 634, 24, C.text, 800);
+    reportText(ctx, '每天学过的不同单词', 674, 634, 17, C.muted, 400, 'right');
+    reportRoundRect(ctx, 76, 656, 598, 210, 16); ctx.fillStyle = '#FDFBF7'; ctx.fill();
+    ctx.strokeStyle = C.line; ctx.lineWidth = 1.5; ctx.stroke();
+    var maxV = Math.max.apply(null, d.days.map(function (x) { return x.count; }).concat([1]));
+    var baseY = 818, maxBar = 112, barW = 42, gap = 40;
+    d.days.forEach(function (item, i) {
+      var x = 108 + i * (barW + gap);
+      var h = Math.max(10, Math.round(item.count / maxV * maxBar));
+      var isToday = i === 6;
+      reportRoundRect(ctx, x, baseY - h, barW, h, 8);
+      ctx.fillStyle = isToday ? C.brand : '#F3CFA0'; ctx.fill();
+      reportText(ctx, String(item.count), x + barW / 2, baseY - h - 10, 17, isToday ? C.orange : C.muted, 700, 'center');
+      reportText(ctx, isToday ? '今天' : WEEKDAY_LABELS[new Date(item.idx * 86400000).getUTCDay()], x + barW / 2, baseY + 28, 16, isToday ? C.orange : C.muted, isToday ? 700 : 400, 'center');
+    });
+
+    // 五阶成长条
+    var yStage = 914;
+    reportText(ctx, '小苗成长', 76, yStage, 22, C.text, 800);
+    var stageNames = ['小种子', '发芽', '长叶', '成树', '开花'];
+    ctx.strokeStyle = C.line; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(126, yStage + 46); ctx.lineTo(626, yStage + 46); ctx.stroke();
+    STAGES.forEach(function (st, i) {
+      var cx = 126 + i * 125;
+      ctx.beginPath(); ctx.arc(cx, yStage + 46, 26, 0, Math.PI * 2);
+      ctx.fillStyle = i <= d.stageIdx ? C.soft : '#F5F3EE'; ctx.fill();
+      ctx.strokeStyle = i <= d.stageIdx ? C.green : C.border; ctx.lineWidth = 2; ctx.stroke();
+      reportText(ctx, st.icon, cx, yStage + 56, 26, C.text, 400, 'center');
+      reportText(ctx, stageNames[i], cx, yStage + 100, 15, i <= d.stageIdx ? C.green : C.muted, i === d.stageIdx ? 700 : 400, 'center');
+    });
+
+    // 本周小结（简洁版，不含错词）
+    reportRoundRect(ctx, 76, 1046, 598, 168, 16); ctx.fillStyle = '#F4F9F5'; ctx.fill();
+    ctx.strokeStyle = 'rgba(47,158,95,0.18)'; ctx.lineWidth = 2; ctx.stroke();
+    reportText(ctx, '✨ 本周小结', 100, 1084, 22, C.green, 800);
+    reportText(ctx, '连续打卡 ' + d.streak + ' 天，本周学了 ' + d.weekWords + ' 个词，', 100, 1122, 19, C.text, 500);
+    reportText(ctx, '继续保持每天一点点，小苗正在慢慢长大～', 100, 1156, 19, C.text, 500);
+    reportText(ctx, '简洁版 · 不含错词，适合分享给长辈 / 家长群', 100, 1190, 15, C.muted, 400);
+
+    // 底部：左侧说明，右侧项目二维码
+    reportRoundRect(ctx, 76, 1234, 598, 1, 0); ctx.fillStyle = C.line; ctx.fill();
+    reportText(ctx, '英文闪卡园 · Flashcard Garden', 76, 1272, 19, C.text, 700);
+    reportText(ctx, '纯本地生成 · 不上传任何数据', 76, 1304, 16, C.muted, 400);
+    reportText(ctx, '长按识别二维码，打开闪卡园继续学习', 76, 1340, 16, C.orange, 600);
+    if (reportQr.complete && reportQr.naturalWidth) {
+      reportRoundRect(ctx, 566, 1250, 108, 108, 10); ctx.fillStyle = '#FFFFFF'; ctx.fill();
+      ctx.strokeStyle = C.border; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.drawImage(reportQr, 572, 1256, 96, 96);
+      reportText(ctx, '扫码打开', 620, 1374, 15, C.muted, 600, 'center');
+    }
+    return d;
+  }
+
+  function closeReportModal() {
+    if (reportModal) reportModal.hidden = true;
+  }
+  if (reportModal) {
+    reportModal.addEventListener('click', function (ev) {
+      if (ev.target && ev.target.closest && ev.target.closest('[data-report-close]')) closeReportModal();
+    });
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape' && !reportModal.hidden) closeReportModal();
+    });
+  }
+  var reportOpenBtn = document.getElementById('report-open');
+  if (reportOpenBtn) {
+    reportOpenBtn.addEventListener('click', function () {
+      drawReportCard();
+      if (reportModal) reportModal.hidden = false;
+      if (reportStatusEl) reportStatusEl.textContent = '简洁版 · 不含错词 · 纯本地生成，不上传任何数据';
+    });
+  }
+  var reportCloseBtn = document.getElementById('report-close');
+  if (reportCloseBtn) reportCloseBtn.addEventListener('click', closeReportModal);
+  var reportDownloadBtn = document.getElementById('report-download');
+  if (reportDownloadBtn) {
+    reportDownloadBtn.addEventListener('click', function () {
+      if (!reportCanvas) return;
+      var a = document.createElement('a');
+      a.download = 'flashcard-weekly-report-' + dayKey(todayIndex()) + '.png';
+      a.href = reportCanvas.toDataURL('image/png');
+      a.click();
+      if (reportStatusEl) reportStatusEl.textContent = '已下载周报卡片 PNG，可直接发给家长 / 长辈';
+    });
+  }
+  var reportShareBtn = document.getElementById('report-share');
+  if (reportShareBtn) {
+    reportShareBtn.addEventListener('click', function () {
+      if (!reportCanvas) return;
+      reportCanvas.toBlob(function (blob) {
+        if (!blob) { if (reportStatusEl) reportStatusEl.textContent = '当前浏览器不支持导出，请点「下载 PNG」'; return; }
+        var file = new File([blob], 'flashcard-weekly-report.png', { type: 'image/png' });
+        if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+          navigator.share({ files: [file], title: '英文闪卡园 · 学习周报' })
+            .then(function () { if (reportStatusEl) reportStatusEl.textContent = '已唤起系统分享'; })
+            .catch(function () { if (reportStatusEl) reportStatusEl.textContent = '已取消分享，可点「下载 PNG」'; });
+        } else if (reportStatusEl) {
+          reportStatusEl.textContent = '当前浏览器不支持文件分享，可点「下载 PNG」或长按图片保存';
+        }
+      }, 'image/png');
+    });
+  }
+
   function updateReviewUi() {
     var n = collectWords().filter(function (it) { return isDue(it.word.en); }).length;
     if (reviewCountEl) reviewCountEl.textContent = String(n);

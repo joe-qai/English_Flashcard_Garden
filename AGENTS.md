@@ -27,6 +27,7 @@
 | `assets/words.js` | 单词数据源，**由 `scripts/build_words.mjs` 生成，勿手改** |
 | `assets/scenes.js` / `songs.js` / `stories.js` | 场景对话 / 歌曲 / 故事数据源（可直接编辑） |
 | `assets/icons/*.svg` | 手绘实物图标（emoji 画不对或没有的词） |
+| `assets/qr-project.png` | 周报卡片右下访问本站的静态二维码（`docs/SOURCES.md` 不依赖在线二维码服务） |
 | `server.cjs` | 零依赖静态服务器（部署 / 本地预览） |
 
 ## 数据流水线（改词库）

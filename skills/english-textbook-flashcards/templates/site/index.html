@@ -12,7 +12,7 @@
   <meta property="og:description" content="覆盖小学 1–6 年级教材单元的双语闪卡：英式发音、生词高亮、点击看音标；含场景对话、英文歌谣、中国故事与互动游戏。" />
   <meta property="og:locale" content="zh_CN" />
   <link rel="icon" href="favicon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="assets/style.css?v=search1" />
+  <link rel="stylesheet" href="assets/style.css?v=report1" />
   <script>
     (function(){try{var t=localStorage.getItem('flashcard:theme');if(!t){t=window.matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';}document.documentElement.setAttribute('data-theme',t);}catch(e){}})();
   </script>
@@ -82,7 +82,10 @@
     <div class="progress-panel" id="progress-panel">
       <div class="progress-head">
         <span class="progress-title"><span aria-hidden="true">📊</span> 学习进度 <span class="progress-scope" id="progress-scope">全部单词</span></span>
-        <span class="progress-stage" id="progress-stage">🌱 小种子</span>
+        <span class="progress-head-right">
+          <span class="progress-stage" id="progress-stage">🌱 小种子</span>
+          <button id="report-open" class="report-btn" type="button" title="生成本地学习周报卡片，可下载或分享">📤 <span class="report-btn-text">周报卡片</span></button>
+        </span>
       </div>
       <div class="pbar" role="img" aria-label="当前范围的掌握进度">
         <span class="pbar-seg seg-mastered" id="pbar-mastered"></span>
@@ -209,6 +212,25 @@
     </div>
   </section>
 
+  <!-- 学习周报卡片弹窗 -->
+  <div id="report-modal" class="report-modal" hidden role="dialog" aria-modal="true" aria-label="学习周报卡片">
+    <div class="report-mask" data-report-close></div>
+    <div class="report-dialog">
+      <div class="report-head">
+        <strong>📤 学习周报卡片</strong>
+        <button id="report-close" class="report-close" type="button" aria-label="关闭">×</button>
+      </div>
+      <div class="report-body">
+        <canvas id="report-canvas" width="750" height="1420" aria-label="学习周报卡片"></canvas>
+      </div>
+      <div class="report-actions">
+        <button id="report-download" class="play-btn" type="button">⬇ 下载 PNG</button>
+        <button id="report-share" class="report-share-btn" type="button">📤 系统分享</button>
+      </div>
+      <p id="report-status" class="report-status">简洁版 · 不含错词 · 纯本地生成，不上传任何数据</p>
+    </div>
+  </div>
+
   <footer class="footer">
     <p>共 <span id="total-count">1572</span> 个单词 · <span id="scene-total">41</span> 个场景 · <span id="song-total">24</span> 首歌曲 · <span id="story-total">33</span> 个故事 · 点击卡片听发音</p>
     <p class="footer-sub">纯静态页面 · 无需后端服务</p>
@@ -221,6 +243,6 @@
 <script src="assets/scenes.js?v=textbook9"></script>
 <script src="assets/songs.js?v=textbook9"></script>
 <script src="assets/stories.js?v=textbook9"></script>
-<script src="assets/app.js?v=search1"></script>
+<script src="assets/app.js?v=report1"></script>
 </body>
 </html>

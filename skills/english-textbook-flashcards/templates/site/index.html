@@ -12,7 +12,7 @@
   <meta property="og:description" content="覆盖小学 1–6 年级教材单元的双语闪卡：英式发音、生词高亮、点击看音标；含场景对话、英文歌谣、中国故事与互动游戏。" />
   <meta property="og:locale" content="zh_CN" />
   <link rel="icon" href="favicon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="assets/style.css?v=compact3" />
+  <link rel="stylesheet" href="assets/style.css?v=context1" />
   <script>
     (function(){try{var t=localStorage.getItem('flashcard:theme');if(!t){t=window.matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';}document.documentElement.setAttribute('data-theme',t);}catch(e){}})();
   </script>
@@ -225,6 +225,9 @@
     </div>
   </section>
 
+  <!-- 卡片语境例句浮层 -->
+  <div id="context-popover" class="context-popover" hidden role="dialog" aria-label="单词语境例句"></div>
+
   <!-- 学习周报卡片弹窗 -->
   <div id="report-modal" class="report-modal" hidden role="dialog" aria-modal="true" aria-label="学习周报卡片">
     <div class="report-mask" data-report-close></div>
@@ -255,6 +258,6 @@
 <script src="assets/scenes.js?v=textbook9"></script>
 <script src="assets/songs.js?v=textbook9"></script>
 <script src="assets/stories.js?v=textbook9"></script>
-<script src="assets/app.js?v=compact3"></script>
+<script src="assets/app.js?v=context1"></script>
 </body>
 </html>

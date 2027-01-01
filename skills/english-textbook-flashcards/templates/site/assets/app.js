@@ -8,6 +8,8 @@
  * - 互动游戏：听音选词 + 看中文选英文，支持错词加权与「错词本」
  * - 间隔重复（Leitner 1/2/4/7/15 天）：卡片标「认识 / 不认识」，今日复习入口
  * - 深浅色主题，记忆在 localStorage
+ * - 学习记录键名与家庭学习站统一：learn:wrong:english / learn:srs:english / learn:daily:english /
+ *   learn:done:english / learn:goal:english，连续打卡 learn:streak 三站共用；旧 flashcard:* 键自动迁移
  */
 (function () {
   'use strict';
@@ -23,11 +25,21 @@
 
   var KEY_THEME = 'flashcard:theme';
   var KEY_GAME_SCORE = 'flashcard:gameScore';
-  var KEY_SEEN = 'flashcard:seen';
-  var KEY_SRS = 'flashcard:srs';
-  var KEY_WRONG = 'flashcard:wrong';
-  var KEY_DAILY = 'flashcard:daily';
-  var KEY_GOAL = 'flashcard:goal';
+  // 学习记录：与语文站、数学站统一使用 learn:<用途>:<学科> 约定
+  var KEY_SEEN = 'learn:done:english';
+  var KEY_SRS = 'learn:srs:english';
+  var KEY_WRONG = 'learn:wrong:english';
+  var KEY_DAILY = 'learn:daily:english';
+  var KEY_GOAL = 'learn:goal:english';
+  var KEY_STREAK = 'learn:streak';
+  // 迁移期旧键（只读兜底，迁移成功后删除）
+  var LEGACY_KEYS = {
+    seen: 'flashcard:seen',
+    srs: 'flashcard:srs',
+    wrong: 'flashcard:wrong',
+    daily: 'flashcard:daily',
+    goal: 'flashcard:goal'
+  };
   var KEY_COMPACT = 'flashcard:compact';
   // Leitner 5 盒：认识后依次间隔 1 / 2 / 4 / 7 / 15 天，不认识则当天再复习
   var SRS_INTERVALS = [1, 2, 4, 7, 15];
@@ -65,6 +77,16 @@
       var obj = JSON.parse(readStore(key) || '{}');
       return obj && typeof obj === 'object' ? obj : {};
     } catch (e) { return {}; }
+  }
+  // 旧 flashcard:* 学习键 → learn:*:<subject>：新键缺失时复制旧值并删除旧键
+  function migrateKey(newKey, oldKey) {
+    try {
+      if (window.localStorage.getItem(newKey) != null) return;
+      var old = window.localStorage.getItem(oldKey);
+      if (old == null) return;
+      window.localStorage.setItem(newKey, old);
+      window.localStorage.removeItem(oldKey);
+    } catch (e) {}
   }
 
   /* ============ 录音跟读：MediaRecorder，音频只存内存 Blob，不落盘不上传 ============ */
@@ -126,6 +148,12 @@
     var d = new Date();
     return Math.floor((Date.now() - d.getTimezoneOffset() * 60000) / 86400000);
   }
+  migrateKey(KEY_SEEN, LEGACY_KEYS.seen);
+  migrateKey(KEY_SRS, LEGACY_KEYS.srs);
+  migrateKey(KEY_WRONG, LEGACY_KEYS.wrong);
+  migrateKey(KEY_DAILY, LEGACY_KEYS.daily);
+  migrateKey(KEY_GOAL, LEGACY_KEYS.goal);
+
   var srs = loadJsonStore(KEY_SRS);
   var wrongWords = loadJsonStore(KEY_WRONG);
   // 每日学习记录：{ 'YYYY-MM-DD': ['apple', ...] }，只留近 60 天
@@ -142,6 +170,15 @@
     var list = daily[dayKey(idx)];
     return Array.isArray(list) ? list : [];
   }
+  // 三站共用总打卡 { last, days }：与数学站 learn:streak 同口径，同一天只增加一次
+  function bumpSharedStreak(idx) {
+    var st = loadJsonStore(KEY_STREAK);
+    var d = dayKey(idx);
+    if (st.last === d) return;
+    st.days = st.last === dayKey(idx - 1) ? (Number(st.days) || 0) + 1 : 1;
+    st.last = d;
+    writeStore(KEY_STREAK, JSON.stringify(st));
+  }
   function recordStudy(en) {
     var idx = todayIndex();
     var key = dayKey(idx);
@@ -151,9 +188,13 @@
     var cutoff = dayKey(idx - DAILY_KEEP_DAYS);
     Object.keys(daily).forEach(function (k) { if (k < cutoff) delete daily[k]; });
     writeStore(KEY_DAILY, JSON.stringify(daily));
+    bumpSharedStreak(idx);
   }
   // 今天还没学则从昨天往回数，保证“昨晚学的、今天早上还连着”
   function currentStreak() {
+    // 优先显示三站共用的总打卡天数
+    var shared = loadJsonStore(KEY_STREAK);
+    if (typeof shared.days === 'number' && shared.days > 0) return shared.days;
     var idx = todayIndex();
     if (!dailyList(idx).length) idx -= 1;
     var n = 0;
@@ -171,6 +212,8 @@
       if (run > best) best = run;
       prev = i;
     });
+    var shared = loadJsonStore(KEY_STREAK);
+    if (typeof shared.days === 'number' && shared.days > best) best = shared.days;
     return best;
   }
 
@@ -1635,10 +1678,195 @@
     });
   }
 
+  /* ============ 语境例句：只用场景 / 故事 / 童谣的真实语料，不编造 ============ */
+  var CONTEXT_GROUPS = [];
+  var CONTEXT_BY_EN = {};
+  var CONTEXT_CACHE = {};
+  CATEGORIES.forEach(function (cat) {
+    cat.words.forEach(function (w) {
+      if (!CONTEXT_BY_EN[w.en.toLowerCase()]) CONTEXT_BY_EN[w.en.toLowerCase()] = w;
+    });
+  });
+  SCENES.forEach(function (s) {
+    CONTEXT_GROUPS.push({ src: '场景 · ' + s.zh, id: 'scene:' + s.id, lines: (s.lines || []).map(function (l) { return { en: l.en, zh: l.zh }; }) });
+  });
+  STORIES.forEach(function (s) {
+    CONTEXT_GROUPS.push({ src: '故事 · ' + s.zh, id: 'story:' + s.id, lines: (s.sentences || []).map(function (l) { return { en: l.en, zh: l.zh }; }) });
+  });
+  SONGS.filter(function (s) { return (s.lines || []).length; }).forEach(function (s) {
+    CONTEXT_GROUPS.push({ src: '歌曲 · ' + s.zh, id: 'song:' + s.id, lines: (s.lines || []).map(function (l) { return { en: l.en, zh: l.zh }; }) });
+  });
+  // 词表词条与语料里的等价写法（均来自项目真实语料，可追溯）
+  var CONTEXT_ALIASES = {
+    'school bag': ['bag for school', 'schoolbag'],
+    'pencil case': ['pencil-case', 'pencil box'],
+    'go to school': ['goes to school', 'going to school'],
+    'after school': ['after class']
+  };
+  var META_SENTENCE_RE = /it['’]s\s+["“]|it means\s+["“]|spell\s+["“]|how do you spell/i;
+
+  function hasWholeWord(text, word) {
+    return new RegExp('\\b(' + escapeRegExp(word) + ')\\b', 'i').test(text);
+  }
+  function matchContextForm(text, word) {
+    if (hasWholeWord(text, word)) return word;
+    var list = CONTEXT_ALIASES[String(word).toLowerCase()] || [];
+    for (var i = 0; i < list.length; i++) {
+      if (hasWholeWord(text, list[i])) return list[i];
+    }
+    return null;
+  }
+  function zhSenseKey(zh) {
+    return String(zh || '').replace(/^[a-z]+\./i, '').replace(/[（(][^）)]*[）)]/g, '')
+      .split(/[；;、,，/]/)[0].trim();
+  }
+  function pickContextExamples(word) {
+    if (Object.prototype.hasOwnProperty.call(CONTEXT_CACHE, word.en)) return CONTEXT_CACHE[word.en];
+    var key = zhSenseKey(word.zh);
+    var out = [];
+    CONTEXT_GROUPS.forEach(function (g) {
+      g.lines.forEach(function (l, idx) {
+        var form = matchContextForm(l.en, word.en);
+        if (!form || META_SENTENCE_RE.test(l.en)) return;
+        var senseOk = !key || String(l.zh || '').indexOf(key) !== -1;
+        out.push({ en: l.en, zh: l.zh, src: g.src, group: g, idx: idx, senseOk: senseOk, form: form, isScene: g.src.indexOf('场景') === 0 });
+      });
+    });
+    // 义项匹配优先 → 场景优先 → 短句优先
+    out.sort(function (a, b) {
+      if (a.senseOk !== b.senseOk) return a.senseOk ? -1 : 1;
+      if (a.isScene !== b.isScene) return a.isScene ? -1 : 1;
+      return a.en.length - b.en.length;
+    });
+    CONTEXT_CACHE[word.en] = out;
+    return out;
+  }
+  function coOccurringWords(ex, word) {
+    if (!ex) return [];
+    var g = ex.group;
+    var score = {};
+    g.lines.forEach(function (l, i) {
+      var w = Math.abs(i - ex.idx) === 0 ? 3 : (Math.abs(i - ex.idx) === 1 ? 2 : 1);
+      Object.keys(CONTEXT_BY_EN).forEach(function (k) {
+        if (k === word.en.toLowerCase() || k.length < 3 || !CONTEXT_BY_EN[k].pos) return;
+        if (hasWholeWord(l.en, k)) score[k] = (score[k] || 0) + w;
+      });
+    });
+    var out = Object.keys(score).map(function (k) { return { w: score[k], item: CONTEXT_BY_EN[k] }; });
+    out.sort(function (a, b) {
+      var as = a.item.pos === word.pos ? 1 : 0, bs = b.item.pos === word.pos ? 1 : 0;
+      if (as + a.w !== bs + b.w) return (bs + b.w) - (as + a.w);
+      return a.item.en.localeCompare(b.item.en);
+    });
+    return out.slice(0, 4).map(function (x) { return x.item; });
+  }
+
+  var ctxPopover = document.getElementById('context-popover');
+  function closeContextPopover() {
+    if (!ctxPopover) return;
+    ctxPopover.hidden = true;
+    ctxPopover.textContent = '';
+    ctxPopover.dataset.word = '';
+  }
+  function openContextPopover(word, cardEl) {
+    if (!ctxPopover) return;
+    var examples = pickContextExamples(word);
+    if (!examples.length) { closeContextPopover(); return; }
+    var pick = 0;
+    ctxPopover.textContent = '';
+    ctxPopover.dataset.word = word.en;
+    var head = document.createElement('div');
+    head.className = 'ctx-head';
+    var title = document.createElement('strong');
+    title.lang = 'en'; title.textContent = word.en;
+    var zh = document.createElement('span'); zh.textContent = word.zh;
+    head.appendChild(title); head.appendChild(zh);
+    var close = document.createElement('button');
+    close.type = 'button'; close.className = 'ctx-close'; close.textContent = '关闭';
+    close.addEventListener('click', function (ev) { ev.stopPropagation(); closeContextPopover(); });
+    head.appendChild(close);
+    ctxPopover.appendChild(head);
+
+    var exBox = document.createElement('div');
+    ctxPopover.appendChild(exBox);
+    function drawExample() {
+      var ex = examples[pick];
+      exBox.textContent = '';
+      var label = document.createElement('div'); label.className = 'ctx-label'; label.textContent = '例句';
+      var exEn = document.createElement('div'); exEn.className = 'ctx-en'; exEn.lang = 'en'; exEn.textContent = ex.en;
+      var exZh = document.createElement('div'); exZh.className = 'ctx-zh'; exZh.textContent = ex.zh || '';
+      var src = document.createElement('div'); src.className = 'ctx-src';
+      src.textContent = ex.src + (ex.form !== word.en ? '　·　句中写作：' + ex.form + '（与 ' + word.en + ' 同义）' : '');
+      exBox.appendChild(label); exBox.appendChild(exEn); exBox.appendChild(exZh); exBox.appendChild(src);
+
+      var row = document.createElement('div'); row.className = 'ctx-actions';
+      var hear = document.createElement('button');
+      hear.type = 'button'; hear.className = 'ctx-btn'; hear.textContent = '朗读例句';
+      hear.addEventListener('click', function (ev) { ev.stopPropagation(); speak(ex.en, hear); });
+      row.appendChild(hear);
+      if (examples.length > 1) {
+        var next = document.createElement('button');
+        next.type = 'button'; next.className = 'ctx-btn';
+        next.textContent = '换一句 (' + (pick + 1) + '/' + examples.length + ')';
+        next.addEventListener('click', function (ev) { ev.stopPropagation(); pick = (pick + 1) % examples.length; drawExample(); });
+        row.appendChild(next);
+      }
+      exBox.appendChild(row);
+
+      var co = coOccurringWords(ex, word);
+      if (co.length) {
+        var coWrap = document.createElement('div'); coWrap.className = 'ctx-co';
+        var coLabel = document.createElement('div'); coLabel.className = 'ctx-label'; coLabel.textContent = '一起出现过的词';
+        coWrap.appendChild(coLabel);
+        var coRow = document.createElement('div'); coRow.className = 'ctx-co-row';
+        co.forEach(function (cw) {
+          var b = document.createElement('button');
+          b.type = 'button'; b.className = 'ctx-co-btn';
+          b.textContent = cw.en + ' ' + cw.zh;
+          b.addEventListener('click', function (ev) {
+            ev.stopPropagation();
+            var target = gridEl.querySelector('[data-en="' + cw.en.replace(/"/g, '') + '"]');
+            if (target) {
+              closeContextPopover();
+              target.scrollIntoView({ behavior: 'auto', block: 'center' });
+              target.click();
+            }
+          });
+          coRow.appendChild(b);
+        });
+        coWrap.appendChild(coRow);
+        exBox.appendChild(coWrap);
+      }
+    }
+    drawExample();
+    ctxPopover.hidden = false;
+    // 定位在卡片下方，空间不足则移到上方，并夹在视口内
+    var r = cardEl.getBoundingClientRect();
+    var pw = ctxPopover.offsetWidth, ph = ctxPopover.offsetHeight;
+    var left = Math.min(Math.max(8, r.left + r.width / 2 - pw / 2), window.innerWidth - pw - 8);
+    var top = r.bottom + 8;
+    if (top + ph > window.innerHeight - 8) top = Math.max(8, r.top - ph - 8);
+    ctxPopover.style.left = left + 'px';
+    ctxPopover.style.top = top + 'px';
+  }
+  if (ctxPopover) {
+    ctxPopover.addEventListener('click', function (ev) { ev.stopPropagation(); });
+    document.addEventListener('click', function (ev) {
+      if (ctxPopover.hidden) return;
+      if (ctxPopover.contains(ev.target)) return;
+      var card = ev.target && ev.target.closest ? ev.target.closest('.card') : null;
+      if (card && card.dataset.en === ctxPopover.dataset.word) return;
+      closeContextPopover();
+    });
+    window.addEventListener('scroll', closeContextPopover, true);
+    window.addEventListener('resize', closeContextPopover);
+  }
+
   function createCard(word, cat, index) {
     // 用 div + role=button，卡片内部才能合法嵌套「认识 / 不认识」小按钮
     var card = document.createElement('div');
     card.className = 'card';
+    card.dataset.en = word.en;
     card.setAttribute('role', 'button');
     card.setAttribute('tabindex', '0');
     card.style.setProperty('--cat', cat.color);
@@ -1754,6 +1982,7 @@
         try { writeStore(KEY_SEEN, JSON.stringify(seenWords)); } catch (e) {}
       }
       speak(word.en, card);
+      openContextPopover(word, card);
     };
     card.addEventListener('click', reveal);
     card.addEventListener('keydown', function (ev) {
@@ -3254,6 +3483,7 @@
 
   /* ============ INIT ============ */
   function init() {
+    closeContextPopover();
     syncGradePills();
     updateWrongUi();
     syncThemeUi(currentTheme());

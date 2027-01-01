@@ -107,6 +107,15 @@
 
 ---
 
+## 7.1 卡片语境例句与同现词
+
+| 项 | 依据 |
+|---|---|
+| 例句语料 | 共 751 句，全部来自 `assets/scenes.js`（41 场景对话）、`assets/stories.js`（33 篇故事正文）、`assets/songs.js`（9 首带完整歌词的童谣），即上文第 4–6 节来源，不新增外部例句 |
+| 等价表达 | `assets/app.js` 的 `CONTEXT_ALIASES`：`school bag` ↔ `bag for school / schoolbag`、`pencil case` ↔ `pencil-case / pencil box`、`go to school` ↔ `goes to school / going to school`、`after school` ↔ `after class`；均为项目语料与词表中真实出现的写法，界面会标出「句中写作」 |
+| 选句规则 | 义项匹配优先 → 场景优先 → 短句优先；剔除 `It's "...".` 一类拼读元语言句；无合适例句的词留空不编造 |
+| 一起出现过的词 | 同一出处内按与例句距离加权（同句 3 / 相邻 2 / 其余 1），只取 `assets/words.js` 中有词性标注的实词，同类词性优先，最多 4 个 |
+
 ## 8. 核验方式（全部可本地复现）
 
 ```bash

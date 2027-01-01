@@ -432,6 +432,40 @@ input { font-family: inherit; }
 .review-btn.is-active .review-count { background: rgba(255,255,255,0.28); }
 .review-hint { font-size: 0.72rem; color: var(--text-muted); }
 
+/* ---------- 卡片语境例句浮层 ---------- */
+.context-popover {
+  position: fixed; z-index: 250; width: min(340px, calc(100vw - 16px));
+  padding: 12px 14px; border-radius: var(--radius);
+  border: 1.5px solid var(--border); background: var(--bg-card);
+  box-shadow: var(--shadow-md); color: var(--text);
+}
+.context-popover[hidden] { display: none; }
+.ctx-head { display: flex; align-items: baseline; gap: 6px; margin-bottom: 8px; }
+.ctx-head strong { font-size: 0.92rem; }
+.ctx-head span { font-size: 0.74rem; color: var(--text-muted); flex: 1; }
+.ctx-close {
+  padding: 2px 8px; border-radius: 12px; border: 1px solid var(--border);
+  background: var(--bg); font-size: 0.7rem; color: var(--text-muted);
+}
+.ctx-close:hover { border-color: var(--cat); color: var(--text); }
+.ctx-label { font-size: 0.66rem; font-weight: 700; color: var(--text-muted); margin-bottom: 3px; }
+.ctx-en { font-size: 0.86rem; line-height: 1.45; font-weight: 600; }
+.ctx-zh { font-size: 0.76rem; color: var(--text-muted); margin-top: 2px; }
+.ctx-src { font-size: 0.66rem; color: var(--text-muted); margin-top: 6px; }
+.ctx-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.ctx-btn {
+  padding: 4px 10px; border-radius: 14px; border: 1px solid var(--border);
+  background: var(--bg); font-size: 0.72rem; font-weight: 600; color: var(--text);
+}
+.ctx-btn:hover { border-color: var(--brand); color: var(--brand); }
+.ctx-co { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--border); }
+.ctx-co-row { display: flex; flex-wrap: wrap; gap: 5px; }
+.ctx-co-btn {
+  padding: 3px 8px; border-radius: 12px; border: 1px solid var(--border);
+  background: var(--bg); font-size: 0.68rem; color: var(--text);
+}
+.ctx-co-btn:hover { border-color: var(--cat); }
+
 /* ---------- Progress panel ---------- */
 .progress-panel {
   display: flex;
